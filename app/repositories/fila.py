@@ -52,6 +52,51 @@ class FilaRepo:
           LEFT JOIN perfis op ON op.id = c.operador_id
     """
 
+    # Versão da fila/Kanban com a última mensagem pública para demandas pendentes
+    # do Marketing (usada pelo destaque visual "Retorno do usuário" nos cards).
+    # Restrita no LATERAL a Marketing + não-RESOLVIDO para custo zero nos demais
+    # setores e nos chamados já concluídos.
+    _FILA_COLUNAS_COM_ULTIMA_MSG = """
+        SELECT c.id, c.codigo, c.titulo, c.status, c.prioridade, c.setor,
+               c.created_at, c.data_entrega, c.sem_prazo,
+               c.limite_resolucao, c.respondido_em, c.resolvido_em,
+               c.departamento_id,
+               cat.nome AS categoria, dep.nome AS departamento,
+               autor.nome AS cliente_nome, autor.avatar_path AS cliente_avatar_path,
+               autor.updated_at AS cliente_avatar_atualizado_em,
+               op.nome AS operador_nome,
+               COALESCE(ult_msg.remetente_eh_demandante, false) AS ultima_msg_publica_demandante,
+               ult_msg.created_at AS ultima_msg_publica_em,
+               ult_msg.conteudo AS ultima_msg_publica_conteudo
+          FROM chamados c
+          LEFT JOIN categorias cat ON cat.id = c.categoria_id
+          LEFT JOIN departamentos dep ON dep.id = c.departamento_id
+          LEFT JOIN perfis autor ON autor.id = c.cliente_id
+          LEFT JOIN perfis op ON op.id = c.operador_id
+          LEFT JOIN LATERAL (
+            SELECT (
+                     (
+                       m.remetente_id = c.cliente_id
+                       OR EXISTS (
+                         SELECT 1 FROM chamados_observadores obs
+                          WHERE obs.chamado_id = c.id
+                            AND obs.perfil_id = m.remetente_id
+                       )
+                     )
+                     AND m.remetente_id IS DISTINCT FROM c.operador_id
+                   ) AS remetente_eh_demandante,
+                   m.created_at,
+                   m.conteudo
+              FROM mensagens m
+             WHERE dep.nome = 'Marketing'
+               AND c.status <> 'RESOLVIDO'
+               AND m.chamado_id = c.id
+               AND m.is_interna = false
+             ORDER BY m.created_at DESC
+             LIMIT 1
+          ) ult_msg ON true
+    """
+
     async def fila(
         self,
         claims: dict,
@@ -117,7 +162,7 @@ class FilaRepo:
         inicio, fim = janela_utc(data_de, data_ate)
         async with rls_connection(claims) as conn:
             rows = await conn.fetch(
-                self._FILA_COLUNAS
+                self._FILA_COLUNAS_COM_ULTIMA_MSG
                 + """
                  WHERE ($6::uuid IS NULL OR c.departamento_id = $6::uuid)
                    AND c.chamado_principal_id IS NULL
@@ -268,10 +313,21 @@ class FilaRepo:
         `fila`); os demais filtros entram no ETag pela rota."""
         async with rls_connection(claims) as conn:
             row = await conn.fetchrow(
-                """SELECT count(*)::int AS n, max(c.updated_at) AS mx
+                """SELECT count(*)::int AS n,
+                          GREATEST(max(c.updated_at), max(ult_msg.created_at)) AS mx
                      FROM chamados c
                      LEFT JOIN perfis autor ON autor.id = c.cliente_id
                      LEFT JOIN departamentos dep ON dep.id = c.departamento_id
+                     LEFT JOIN LATERAL (
+                       SELECT m.created_at
+                         FROM mensagens m
+                        WHERE dep.nome = 'Marketing'
+                          AND c.status <> 'RESOLVIDO'
+                          AND m.chamado_id = c.id
+                          AND m.is_interna = false
+                        ORDER BY m.created_at DESC
+                        LIMIT 1
+                     ) ult_msg ON true
                     WHERE ($2::uuid IS NULL OR c.departamento_id = $2::uuid)
                       AND c.chamado_principal_id IS NULL
                       AND (

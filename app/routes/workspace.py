@@ -33,6 +33,7 @@ from app.domain import automacao as automacao_dom
 from app.domain.formularios_dinamicos import rotular_chamado
 from app.domain.marketing import (
     CAUSAS_ATRASO_MARKETING,
+    chamado_marketing_com_retorno_usuario,
     demanda_marketing_atrasada,
     validar_conclusao_marketing,
 )
@@ -254,7 +255,10 @@ async def _buscar_fila(repo: ChamadosRepo, claims: dict, dep_id: str | None, f: 
         operador_id=f["operador_id"],
         busca=f.get("busca"),
     )
-    return _aplicar_sla(chamados, f["sla"])
+    chamados = _aplicar_sla(chamados, f["sla"])
+    for c in chamados:
+        c["retorno_usuario"] = chamado_marketing_com_retorno_usuario(c)
+    return chamados
 
 
 # --------------------------------------------------------------------------
@@ -407,6 +411,7 @@ async def kanban(
     # fórmula por conta própria (ver histórico do item 2.2, M2).
     for c in chamados:
         c["dept_bate"] = AtendimentoService.dept_bate(c, ctx.perfil)
+        c["retorno_usuario"] = chamado_marketing_com_retorno_usuario(c)
     colunas = {}
     for s in status_list:
         cards_coluna = [c for c in chamados if c["status"] == s]

@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+# Janela de tolerância (segundos) para identificar a mensagem automática de anexos
+# criada na abertura do chamado (`portal.py::criar_chamado`, com `conteudo=""`),
+# evitando que um chamado recém-aberto com anexo seja marcado como "Retorno do usuário".
+_JANELA_ANEXO_ABERTURA_S = 60
+
 # As 4 causas de atraso oficiais do Marketing (pedido do usuário 2026-10-07).
 CAUSAS_ATRASO_MARKETING: tuple[str, ...] = (
     "SEM CAUSA REGISTRADA",
@@ -130,3 +135,53 @@ def dias_atraso_marketing(chamado: dict, agora: datetime | None = None) -> int:
 
     dias = diff_segundos / 86400.0
     return max(1, int(round(dias)))
+
+
+def chamado_marketing_com_retorno_usuario(chamado: dict) -> bool:
+    """Indica se um card do Marketing tem retorno pendente do usuário solicitante.
+
+    Destaque visual exclusivo dos operadores de Marketing no Workspace (Kanban/Lista):
+    o setor não usa a coluna dedicada `RESPOSTA_CLIENTE` de TI/RH (já possui 6 colunas
+    próprias); em vez de mover o card de coluna, destaca-o em amarelo claro com o
+    rodapé "Retorno do usuário" enquanto aguarda resposta pública da equipe.
+
+    Retorna ``True`` quando:
+    1. O chamado pertence ao setor de Marketing (``departamento == "Marketing"``).
+    2. O chamado continua pendente (``status != "RESOLVIDO"``).
+    3. A última mensagem pública (``is_interna = false``) foi enviada pelo demandante
+       (autor ou observador em cópia, excluindo o próprio operador em autoatendimento),
+       sinalizada por ``ultima_msg_publica_demandante = True``.
+    4. Não se trata da mensagem automática de anexos gerada no instante da abertura
+       (``conteudo`` vazio nos primeiros 60s sem resposta prévia do staff).
+    5. O chamado já saiu de ``NOVO`` ou já recebeu ao menos uma resposta do staff
+       (``respondido_em`` preenchido — no Marketing, operadores podem responder ainda
+       em ``NOVO`` quando já atribuídos).
+    """
+    departamento = str(chamado.get("departamento") or "").strip()
+    if departamento != "Marketing":
+        return False
+
+    status = chamado.get("status")
+    if status == "RESOLVIDO":
+        return False
+
+    if not bool(chamado.get("ultima_msg_publica_demandante")):
+        return False
+
+    respondido_em = chamado.get("respondido_em")
+    if status == "NOVO" and respondido_em is None:
+        return False
+
+    conteudo = (chamado.get("ultima_msg_publica_conteudo") or "").strip()
+    if respondido_em is None and not conteudo:
+        criado_em = chamado.get("created_at")
+        msg_em = chamado.get("ultima_msg_publica_em")
+        if criado_em is not None and msg_em is not None:
+            if criado_em.tzinfo is not None and msg_em.tzinfo is None:
+                msg_em = msg_em.replace(tzinfo=UTC)
+            elif criado_em.tzinfo is None and msg_em.tzinfo is not None:
+                criado_em = criado_em.replace(tzinfo=UTC)
+            if (msg_em - criado_em).total_seconds() <= _JANELA_ANEXO_ABERTURA_S:
+                return False
+
+    return True

@@ -1447,4 +1447,142 @@ def test_marketing_com_operador_em_novo_exibe_composer_e_iniciar():
     assert "Iniciar atendimento" in r.text
 
 
+def test_kanban_marketing_destaca_card_com_retorno_do_usuario():
+    """Card pendente do Marketing com última mensagem pública do usuário fica amarelo claro
+    e exibe 'Retorno do usuário' no rodapé; cards normais e resolvidos ficam brancos."""
+    chamados_mkt = [
+        _chamado(
+            id="c_retorno",
+            codigo="BD-2026-00201",
+            titulo="Arte campanha",
+            departamento="Marketing",
+            departamento_id="d3",
+            status="AGUARDANDO",
+            respondido_em=NOW - timedelta(hours=3),
+            ultima_msg_publica_demandante=True,
+            ultima_msg_publica_em=NOW - timedelta(minutes=20),
+            ultima_msg_publica_conteudo="Ajusta a cor do título, por favor.",
+        ),
+        _chamado(
+            id="c_normal",
+            codigo="BD-2026-00202",
+            titulo="Banner feira",
+            departamento="Marketing",
+            departamento_id="d3",
+            status="EM_ATENDIMENTO",
+            respondido_em=NOW - timedelta(hours=2),
+            ultima_msg_publica_demandante=False,
+            ultima_msg_publica_em=NOW - timedelta(hours=1),
+            ultima_msg_publica_conteudo="Segue prévia.",
+        ),
+        _chamado(
+            id="c_resolvido",
+            codigo="BD-2026-00203",
+            titulo="Folder concluído",
+            departamento="Marketing",
+            departamento_id="d3",
+            status="RESOLVIDO",
+            resolvido_em=NOW - timedelta(minutes=10),
+            respondido_em=NOW - timedelta(hours=5),
+            ultima_msg_publica_demandante=True,
+            ultima_msg_publica_em=NOW - timedelta(minutes=15),
+            ultima_msg_publica_conteudo="Aprovado!",
+        ),
+    ]
+
+    class FakeRepoMarketing(FakeRepo):
+        async def fila(self, claims, **kw):
+            return list(chamados_mkt)
+
+    repo = FakeRepoMarketing(departamento="Marketing", is_ti=False, perfil_departamento_id="d3")
+    with ws_client(repo) as c:
+        r = c.get("/workspace/kanban")
+    assert r.status_code == 200
+    assert r.text.count("Retorno do usuário") == 1
+    assert r.text.count('data-retorno-usuario="1"') == 1
+    assert "bg-yellow-100/75 border-yellow-300" in r.text
+
+    # Garante que o destaque pertence especificamente ao card c_retorno
+    idx_ret = r.text.index('data-id="c_retorno"')
+    ini_ret = r.text.rindex("<article", 0, idx_ret)
+    fim_ret = r.text.index("</article>", idx_ret)
+    bloco_ret = r.text[ini_ret:fim_ret]
+    assert "bg-yellow-100/75 border-yellow-300" in bloco_ret
+    assert "Retorno do usuário" in bloco_ret
+
+    idx_norm = r.text.index('data-id="c_normal"')
+    ini_norm = r.text.rindex("<article", 0, idx_norm)
+    fim_norm = r.text.index("</article>", idx_norm)
+    bloco_norm = r.text[ini_norm:fim_norm]
+    assert "bg-white border-line/60" in bloco_norm
+    assert "Retorno do usuário" not in bloco_norm
+
+    idx_res = r.text.index('data-id="c_resolvido"')
+    ini_res = r.text.rindex("<article", 0, idx_res)
+    fim_res = r.text.index("</article>", idx_res)
+    bloco_res = r.text[ini_res:fim_res]
+    assert "bg-white border-line/60" in bloco_res
+    assert "Retorno do usuário" not in bloco_res
+
+
+def test_kanban_outro_setor_nao_mostra_destaque_retorno_marketing():
+    """Setores fora do Marketing (ex.: TI) nunca recebem o card amarelo de retorno do Marketing."""
+    chamados_ti = [
+        _chamado(
+            id="c_ti",
+            codigo="BD-2026-00301",
+            departamento="TI",
+            departamento_id="d1",
+            status="AGUARDANDO",
+            respondido_em=NOW - timedelta(hours=2),
+            ultima_msg_publica_demandante=True,
+            ultima_msg_publica_em=NOW - timedelta(minutes=10),
+            ultima_msg_publica_conteudo="Respondi no chat.",
+        ),
+    ]
+
+    class FakeRepoTI(FakeRepo):
+        async def fila(self, claims, **kw):
+            return list(chamados_ti)
+
+    with ws_client(FakeRepoTI(departamento="TI", is_ti=True, perfil_departamento_id="d1")) as c:
+        r = c.get("/workspace/kanban")
+    assert r.status_code == 200
+    assert "Retorno do usuário" not in r.text
+    assert 'data-retorno-usuario="1"' not in r.text
+
+
+def test_fila_lista_e_fragmento_marketing_destacam_retorno_usuario():
+    chamados_mkt = [
+        _chamado(
+            id="c_retorno_lista",
+            codigo="BD-2026-00401",
+            titulo="Post redes sociais",
+            departamento="Marketing",
+            departamento_id="d3",
+            status="AGUARDANDO",
+            respondido_em=NOW - timedelta(hours=2),
+            ultima_msg_publica_demandante=True,
+            ultima_msg_publica_em=NOW - timedelta(minutes=5),
+            ultima_msg_publica_conteudo="Aprovado com ajuste.",
+        ),
+    ]
+
+    class FakeRepoMarketing(FakeRepo):
+        async def fila(self, claims, **kw):
+            return list(chamados_mkt)
+
+    repo = FakeRepoMarketing(departamento="Marketing", is_ti=False, perfil_departamento_id="d3")
+    with ws_client(repo) as c:
+        r_lista = c.get("/workspace")
+        r_frag = c.get("/workspace/fila/fragmento")
+    assert r_lista.status_code == 200
+    assert "Retorno do usuário" in r_lista.text
+    assert 'data-retorno-usuario="1"' in r_lista.text
+    assert r_frag.status_code == 200
+    assert "Retorno do usuário" in r_frag.text
+    assert 'data-retorno-usuario="1"' in r_frag.text
+
+
+
 

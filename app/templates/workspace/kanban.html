@@ -143,8 +143,11 @@
          antes o Jinja recomputava a mesma fórmula por conta própria, um
          lugar a mais para divergir se a regra mudasse. #}
       {% set dept_bate = c.dept_bate %}
-      <article class="kanban-card relative bg-white rounded-lg border border-line/60 p-3 shadow-soft {{ 'cursor-grab' if dept_bate else 'kanban-card-locked cursor-default' }}"
-               data-id="{{ c.id }}" {% if not dept_bate %}title="Fora do seu setor — somente leitura"{% endif %}>
+      {% set retorno_usuario = c.retorno_usuario %}
+      <article class="kanban-card relative {{ 'bg-yellow-100/75 border-yellow-300' if retorno_usuario else 'bg-white border-line/60' }} rounded-lg border p-3 shadow-soft {{ 'cursor-grab' if dept_bate else 'kanban-card-locked cursor-default' }}"
+               data-id="{{ c.id }}"
+               {% if retorno_usuario %}data-retorno-usuario="1"{% endif %}
+               {% if not dept_bate %}title="Fora do seu setor — somente leitura"{% endif %}>
         {% if dept_bate %}
         {# Exclusão rápida: ícone de lixeira vermelha no canto do cartão (fora do
            <a> para não conflitar com o clique/drag). Confirmação via JS
@@ -194,6 +197,14 @@
             {{ sla_chip(c) }}
           </div>
           <div class="text-[11px] text-muted mt-1">{{ c.departamento or "—" }} · {{ c.operador_nome or "sem operador" }}</div>
+          {% if retorno_usuario %}
+          <div class="mt-2 pt-1.5 border-t border-amber-300/70 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
+            <svg class="w-3.5 h-3.5 shrink-0 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm3.75 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm3.75 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z"/>
+            </svg>
+            <span>Retorno do usuário</span>
+          </div>
+          {% endif %}
         </a>
       </article>
       {% endfor %}
