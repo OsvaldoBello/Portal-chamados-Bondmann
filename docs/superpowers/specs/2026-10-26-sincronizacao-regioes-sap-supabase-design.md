@@ -1,9 +1,9 @@
 # Design Spec — Sincronização e Cache em Banco das Regiões Comerciais SAP
 
-**Data:** 2026-10-26  
-**Status:** Aprovado  
-**Autor:** Antigravity / Claude Code & Osvaldo Bello  
-**Contexto:** Portal de Chamados Bondmann  
+**Data:** 2026-10-26
+**Status:** Aprovado
+**Autor:** Antigravity / Claude Code & Osvaldo Bello
+**Contexto:** Portal de Chamados Bondmann
 **Documento Relacionado:** `docs/superpowers/specs/2026-10-23-regiao-profissional-sap-design.md`
 
 ---
@@ -99,6 +99,7 @@ O método `obter_regiao_por_email(email: str)` passa a operar em camadas com pri
    FROM public.sap_regioes_autores
    WHERE email = $1;
    ```
+
    Se encontrado, constrói `RegiaoInfo` e popula o cache por 6 horas.
 3. **Fallback SAP Direto:** Se ausente no banco (ex.: novo parceiro recém-criado antes da sincronização diária) e houver credenciais/rede SAP acessíveis no processo, consulta a Service Layer diretamente via `consultar_regiao_sap(email)`.
 4. **Resiliência Fail-Silent:** Se não encontrado em nenhuma camada, cacheia `__VAZIO__` por 1 hora, assegurando resposta imediata para usuários internos e clientes convencionais sem chamadas redundantes.
@@ -106,6 +107,7 @@ O método `obter_regiao_por_email(email: str)` passa a operar em camadas com pri
 ### 3.3. Endpoint de Sincronização (`app/routes/automacao_api.py`)
 
 Novo endpoint REST para ingestão do espelho enviado pelo worker ou scripts autorizados:
+
 - **Rota:** `POST /api/automacao/sap-regioes/sync`
 - **Autenticação:** Header `X-Automacao-Token` (validação em tempo constante contra `AUTOMACAO_WORKER_TOKEN`).
 - **Payload:**
@@ -128,6 +130,7 @@ Novo endpoint REST para ingestão do espelho enviado pelo worker ou scripts auto
 ### 3.4. Script de Backfill Imediato (`scripts/backfill_sap_regioes.py`)
 
 Script Python executável localmente para conectar simultaneamente à Service Layer do SAP e ao PostgreSQL do Supabase via DSN de produção:
+
 1. Faz login no SAP Service Layer.
 2. Recupera todos os registros de `IB_CO_REGIAO`.
 3. Coleta os `CardCode`s de representantes (`U_IB_CodCom1`), supervisores (`U_IB_CodCom3`) e gerentes (`U_IB_CodCom4`).
