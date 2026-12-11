@@ -75,6 +75,7 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.db import admin_connection
+from app.domain.formularios_acessos import SUB_CRIACAO_USUARIO, SUB_DESLIGAMENTO
 from app.domain.formularios_dinamicos import rotular_chamado
 from app.ia import anexos_contexto, cliente, contexto_quimico
 from app.ia.catalogo_prompt import linha_catalogo, nome_categoria
@@ -110,13 +111,31 @@ _CONFIANCA_ORDEM = {"BAIXA": 0, "MEDIA": 1, "ALTA": 2}
 _perfil_ia_id: str | None = None
 
 
-def deve_triar(departamento_nome: str | None, settings: Settings) -> bool:
+# Subcategorias com fluxo próprio de automação (criação/desligamento de
+# usuários) não passam pela triagem por IA — nos hooks, no motor e na
+# reconciliação de órfãos.
+_SUBCATEGORIAS_EXCLUIDAS = (SUB_CRIACAO_USUARIO, SUB_DESLIGAMENTO)
+
+
+def _subcategoria_excluida(subcategoria_nome: str | None) -> bool:
+    """Subcategorias com automação própria não devem ser triadas por IA."""
+    return (subcategoria_nome or "").strip() in _SUBCATEGORIAS_EXCLUIDAS
+
+
+def deve_triar(
+    departamento_nome: str | None,
+    settings: Settings,
+    *,
+    subcategoria_nome: str | None = None,
+) -> bool:
     """Os hooks (abertura e resposta do autor) só agendam a task quando a
-    triagem está ligada para o departamento (o motor revalida tudo ao rodar)."""
+    triagem está ligada para o departamento e a subcategoria não pertence à
+    automação de acessos (o motor revalida tudo ao rodar)."""
     return (
         settings.ia_triagem_ativa
         and bool(settings.ia_triagem_api_key)
         and (departamento_nome or "") in settings.ia_triagem_departamentos_lista
+        and not _subcategoria_excluida(subcategoria_nome)
     )
 
 
@@ -920,6 +939,8 @@ async def _executar(chamado_id: str) -> None:
         chamado = dict(chamado)
         if chamado["departamento"] not in settings.ia_triagem_departamentos_lista:
             return
+        if _subcategoria_excluida(chamado.get("subcategoria")):
+            return
         # Guarda de atendimento (Seção 2.3, ajuste 2026-07-23): atendente atuando
         # NÃO suprime a pré-análise da rodada 1 — a nota interna é para quem
         # atende. O que fica vetado é interpelar o autor (PERGUNTAS, decidido em
@@ -1358,14 +1379,17 @@ async def _chamados_orfaos(conn: Any, settings: Settings) -> list[str]:
         SELECT c.id::text AS id
           FROM chamados c
           JOIN departamentos d ON d.id = c.departamento_id
+          LEFT JOIN subcategorias sub ON sub.id = c.subcategoria_id
          WHERE d.nome = ANY($1::text[])
            AND c.status <> 'RESOLVIDO'
            AND c.created_at < now() - $3::interval
+           AND (sub.nome IS NULL OR NOT (sub.nome = ANY($4::text[])))
            AND NOT EXISTS (SELECT 1 FROM ia_triagens t WHERE t.chamado_id = c.id)
         UNION
         SELECT c.id::text AS id
           FROM chamados c
           JOIN departamentos d ON d.id = c.departamento_id
+          LEFT JOIN subcategorias sub ON sub.id = c.subcategoria_id
           JOIN LATERAL (
                  SELECT t.rodada, t.acao, t.created_at
                    FROM ia_triagens t
@@ -1377,6 +1401,7 @@ async def _chamados_orfaos(conn: Any, settings: Settings) -> list[str]:
            AND c.status = 'NOVO' AND c.operador_id IS NULL
            AND ultima.acao = 'PERGUNTAS'
            AND ultima.rodada < $2
+           AND (sub.nome IS NULL OR NOT (sub.nome = ANY($4::text[])))
            AND EXISTS (
                  SELECT 1 FROM mensagens m
                   WHERE m.chamado_id = c.id AND m.remetente_id = c.cliente_id
@@ -1387,6 +1412,7 @@ async def _chamados_orfaos(conn: Any, settings: Settings) -> list[str]:
         departamentos,
         settings.ia_triagem_max_rodadas,
         _MARGEM_ORFAO,
+        list(_SUBCATEGORIAS_EXCLUIDAS),
     )
     return [r["id"] for r in linhas]
 

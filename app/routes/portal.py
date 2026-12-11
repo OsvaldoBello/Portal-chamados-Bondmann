@@ -790,7 +790,9 @@ async def criar_chamado(
     dep_destino_nome = next(
         (d["nome"] for d in setores_ativos if str(d["id"]) == departamento_id), None
     )
-    triagem_cobre = triagem.deve_triar(dep_destino_nome, get_settings())
+    triagem_cobre = triagem.deve_triar(
+        dep_destino_nome, get_settings(), subcategoria_nome=nome_subcategoria_val
+    )
     # (1) Resumo do Químico (C2) — APOSENTADO pela F4 quando a triagem cobre o
     # departamento: o Passe B gera a pré-análise técnica (que contém o resumo e
     # mais) como nota interna. O resumo simples só roda como transição enquanto
@@ -1127,7 +1129,9 @@ async def responder_chamado(
         # a triagem (disparo imediato) — o motor decide se há mesmo rodada nova
         # (última ação foi PERGUNTAS, chamado ainda NOVO/sem operador, teto).
         if str(chamado.get("cliente_id")) == str(ctx.user.id) and triagem.deve_triar(
-            chamado.get("departamento"), get_settings()
+            chamado.get("departamento"),
+            get_settings(),
+            subcategoria_nome=chamado.get("subcategoria"),
         ):
             triagem.agendar_triagem(chamado_id)
 

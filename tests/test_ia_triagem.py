@@ -471,10 +471,26 @@ def test_salvar_nota_interna_nao_aceita_is_interna_como_parametro():
 def test_deve_triar_exige_flag_chave_e_departamento():
     s = _settings()
     assert triagem.deve_triar("TI", s) is True
+    assert triagem.deve_triar("TI", s, subcategoria_nome="Automações e Scripts") is True
+    assert triagem.deve_triar("TI", s, subcategoria_nome="Criação de Novo Usuário") is False
+    assert triagem.deve_triar("TI", s, subcategoria_nome="Desligamento / Bloqueio de Acesso") is False
     assert triagem.deve_triar("RH", s) is False
     assert triagem.deve_triar(None, s) is False
     assert triagem.deve_triar("TI", _settings(ia_triagem_ativa=False)) is False
     assert triagem.deve_triar("TI", _settings(ia_triagem_api_key="")) is False
+
+
+@pytest.mark.parametrize(
+    "subcategoria",
+    ["Criação de Novo Usuário", "Desligamento / Bloqueio de Acesso"],
+)
+async def test_subcategorias_de_acessos_nao_sao_triadas(subcategoria: str):
+    conn = FakeConn(chamado={**_CHAMADO, "categoria": "Usuários e Acessos", "subcategoria": subcategoria})
+    completar = AsyncMock()
+    with _patched(conn, _settings(), completar):
+        await triagem.executar_triagem("cid-acesso")
+    completar.assert_not_awaited()
+    assert conn.triagem_inserts == [] and conn.executes == []
 
 
 def test_montar_mensagens_inclui_chamado_e_catalogo():
@@ -1447,8 +1463,15 @@ async def test_reconciliacao_reexecuta_cada_orfao():
         total = await triagem.reconciliar_triagens_perdidas()
     assert total == 2
     assert [c.args[0] for c in executar.await_args_list] == ["cid-1", "cid-2"]
-    # departamentos_lista + teto de rodadas + margem de idade do órfão
-    assert conn.args == (["TI"], 3, triagem._MARGEM_ORFAO)
+    # departamentos_lista + teto de rodadas + margem de idade do órfão + subcategorias excluídas
+    assert conn.args == (
+        ["TI"],
+        3,
+        triagem._MARGEM_ORFAO,
+        list(triagem._SUBCATEGORIAS_EXCLUIDAS),
+    )
+    assert conn.sql is not None
+    assert conn.sql.count("ANY($4::text[])") == 2
 
 
 async def test_margem_de_orfao_e_de_um_minuto_e_vale_para_os_dois_casos():

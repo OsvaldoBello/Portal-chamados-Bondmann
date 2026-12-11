@@ -425,7 +425,11 @@ async def inbound_email(
 
     # 7. Re-triagem por IA (F2): resposta do AUTOR por e-mail num depto habilitado
     # reagenda a triagem — o motor revalida rodada/estado antes de agir.
-    if is_client and triagem.deve_triar(chamado.get("departamento"), settings):
+    if is_client and triagem.deve_triar(
+        chamado.get("departamento"),
+        settings,
+        subcategoria_nome=chamado.get("subcategoria"),
+    ):
         triagem.agendar_triagem(str(chamado["id"]))
 
     return JSONResponse({"success": True, "message_id": str(msg_row["id"])})

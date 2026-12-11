@@ -3086,7 +3086,14 @@ async def _criar_chamado_da_conversa(
         novo_status="CONCLUIDA", chamado_id=chamado_id,
     )
     await _pos_criacao(
-        chamado_id, str(novo["codigo"]), titulo, departamento, perfil, claims, repo
+        chamado_id,
+        str(novo["codigo"]),
+        titulo,
+        departamento,
+        perfil,
+        claims,
+        repo,
+        subcategoria_nome=subcategoria.get("nome") if subcategoria else None,
     )
 
 
@@ -3250,6 +3257,8 @@ async def _pos_criacao(
     perfil: dict[str, Any],
     claims: dict[str, str],
     repo: Any,
+    *,
+    subcategoria_nome: str | None = None,
 ) -> None:
     """Mesmas integrações que a abertura pelo Portal dispara: triagem por IA
     (se o departamento estiver habilitado) e aviso por e-mail à equipe. Nunca
@@ -3259,7 +3268,9 @@ async def _pos_criacao(
 
     settings = get_settings()
     try:
-        if triagem.deve_triar(departamento["nome"], settings):
+        if triagem.deve_triar(
+            departamento["nome"], settings, subcategoria_nome=subcategoria_nome
+        ):
             triagem.agendar_triagem(chamado_id)
     except Exception as exc:  # noqa: BLE001
         log.warning("[WA INTAKE] Falha ao agendar triagem: %s", exc)
