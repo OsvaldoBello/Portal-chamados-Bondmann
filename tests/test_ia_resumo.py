@@ -27,7 +27,7 @@ def _settings(**overrides) -> Settings:
         csrf_secret="outro-segredo-real-de-teste-nao-default",
     )
     base.update(overrides)
-    return Settings(**base)
+    return Settings(_env_file=None, **base)
 
 
 class _FakeResp:
@@ -68,7 +68,7 @@ async def test_resumir_desligado_sem_chave():
 
 
 async def test_resumir_retorna_texto_e_monta_prompt():
-    payload = {"choices": [{"message": {"content": "  Resumo do chamado.  "}}]}
+    payload = {"content": [{"type": "text", "text": "  Resumo do chamado.  "}]}
     capture: dict = {}
     fake = _FakeClient(payload, capture)
     client_factory = MagicMock(return_value=fake)
@@ -83,10 +83,14 @@ async def test_resumir_retorna_texto_e_monta_prompt():
         )
     assert texto == "Resumo do chamado."  # strip aplicado
     # O conteúdo enviado à IA inclui assunto, descrição e os campos rotulados.
-    conteudo = capture["json"]["messages"][1]["content"]
+    conteudo = capture["json"]["messages"][0]["content"]
     assert "Assunto X" in conteudo and "Descrição Y" in conteudo
     assert "Cidade: Canoas" in conteudo
-    assert capture["headers"]["Authorization"] == "Bearer k-123"
+    assert capture["url"] == "https://api.anthropic.com/v1/messages"
+    assert capture["json"]["model"] == "claude-sonnet-5"
+    assert "assistente do departamento químico" in capture["json"]["system"]
+    assert capture["json"]["output_config"] == {"effort": "medium"}
+    assert capture["headers"]["x-api-key"] == "k-123"
     # C6: o timeout unificado (30 s, settings.ia_triagem_timeout_s) chega ao httpx.
     assert client_factory.call_args.kwargs["timeout"] == 30.0
 

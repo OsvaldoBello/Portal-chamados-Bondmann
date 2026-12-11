@@ -2479,6 +2479,7 @@ async def _processar_conversa(conversa_id: str) -> None:
             timeout_s=settings.whatsapp_intake_timeout_s,
             max_tokens=_MAX_TOKENS_SAIDA,
             schema=SaidaWhatsAppIntake,
+            effort=settings.ia_triagem_effort_normalizado or None,
         )
     if erro:
         log.warning("[WA INTAKE] Conversa %s sem saída útil: %s", conversa_id, erro)
@@ -2624,6 +2625,7 @@ async def _processar_conversa(conversa_id: str) -> None:
                 timeout_s=settings.whatsapp_intake_timeout_s,
                 max_tokens=_MAX_TOKENS_SAIDA,
                 schema=SaidaWhatsAppIntake,
+                effort=settings.ia_triagem_effort_normalizado or None,
             )
         tokens_in = tokens_in if tokens_in_retry is None else (tokens_in or 0) + tokens_in_retry
         tokens_out = tokens_out if tokens_out_retry is None else (tokens_out or 0) + tokens_out_retry

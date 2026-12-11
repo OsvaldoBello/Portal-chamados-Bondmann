@@ -807,19 +807,22 @@ async def _chamar_modelo[SaidaT: BaseModel](
     settings: Settings,
     *,
     model: str | None = None,
+    effort: str | None = None,
     schema: type[SaidaT] = SaidaTriagem,  # type: ignore[assignment]
 ) -> tuple[SaidaT | None, str | None, int | None, int | None]:
     """Uma chamada estruturada + 1 retry em JSON inválido (Seção 2.1).
 
     Devolve ``(saida, erro, tokens_entrada, tokens_saida)`` — tokens somados
     entre tentativas (custo real). Falha de provedor não tem retry: vira erro
-    silencioso direto (a triagem nunca segura a abertura). ``model``/``schema``
-    plugáveis para o Passe B do Químico (F4): mesmo motor, contrato JSON
-    diferente (:class:`app.ia.schemas.SaidaPasseB`) e modelo opcionalmente mais
-    forte (``IA_TRIAGEM_MODEL_PASSE_B``). Wrapper fino sobre
-    :func:`app.ia.chamada_estruturada.chamar_modelo_estruturado`, injetando os
-    settings de triagem — extraído para ser reaproveitado por outros fluxos
-    (ex.: intake de chamado via WhatsApp) sem duplicar a lógica de retry."""
+    silencioso direto (a triagem nunca segura a abertura). ``model``/``effort``/
+    ``schema`` plugáveis para separar TI e Dpto Químico (F4): mesmo motor,
+    contrato JSON diferente (:class:`app.ia.schemas.SaidaPasseB`) e modelo/effort
+    próprios (``IA_TRIAGEM_MODEL_QUIMICO`` / ``IA_TRIAGEM_MODEL_PASSE_B``).
+    Wrapper fino sobre :func:`app.ia.chamada_estruturada.chamar_modelo_estruturado`,
+    injetando os settings de triagem — extraído para ser reaproveitado por
+    outros fluxos (ex.: intake de chamado via WhatsApp) sem duplicar a lógica
+    de retry."""
+    effort_efetivo = (settings.ia_triagem_effort_normalizado if effort is None else effort) or None
     return await chamar_modelo_estruturado(
         mensagens,
         model=model or settings.ia_triagem_model,
@@ -828,6 +831,7 @@ async def _chamar_modelo[SaidaT: BaseModel](
         timeout_s=settings.ia_triagem_timeout_s,
         max_tokens=_MAX_TOKENS_SAIDA,
         schema=schema,
+        effort=effort_efetivo,
     )
 
 
@@ -1036,6 +1040,8 @@ async def _executar(chamado_id: str) -> None:
         chamado["dados_formulario"] = json.loads(chamado["dados_formulario"])
 
     eh_quimico = _eh_quimico(chamado.get("departamento"))
+    modelo_passe_a = settings.ia_triagem_modelo_para(eh_quimico=eh_quimico)
+    effort_chamado = settings.ia_triagem_effort_para(eh_quimico=eh_quimico)
     playbook: list[dict[str, Any]] = []
     if eh_quimico:
         # Passe A do Químico: só o roteiro de perguntas de investigação, SEM
@@ -1069,6 +1075,8 @@ async def _executar(chamado_id: str) -> None:
     saida, erro, tokens_in, tokens_out = await _chamar_modelo(
         montar_mensagens(chamado, categorias, conversa or None, playbook or None, resultado_anexos),
         settings,
+        model=modelo_passe_a,
+        effort=effort_chamado,
         schema=SaidaTriagem,
     )
     duracao_ms = int((time.monotonic() - inicio) * 1000)
@@ -1152,10 +1160,10 @@ async def _executar(chamado_id: str) -> None:
             passe_a_nome,
             acao,
             json.dumps(resultado, ensure_ascii=False),
-            settings.ia_triagem_model,
+            modelo_passe_a,
             tokens_in,
             tokens_out,
-            cliente.custo_usd(settings.ia_triagem_model, tokens_in, tokens_out),
+            cliente.custo_usd(modelo_passe_a, tokens_in, tokens_out),
             duracao_ms,
         )
         if triagem_id is None:
@@ -1197,7 +1205,7 @@ async def _executar(chamado_id: str) -> None:
             await _enviar_pergunta_publica(conn, chamado_id, perfil_id, email_pergunta)
             await _registrar_historico(
                 conn, chamado_id, perfil_id, rodada, passe_a_nome, acao, settings,
-                em_sombra=em_sombra,
+                modelo=modelo_passe_a, em_sombra=em_sombra,
             )
         elif not eh_quimico:
             await _salvar_nota_interna(
@@ -1208,7 +1216,7 @@ async def _executar(chamado_id: str) -> None:
             )
             await _registrar_historico(
                 conn, chamado_id, perfil_id, rodada, passe_a_nome, acao, settings,
-                em_sombra=em_sombra,
+                modelo=modelo_passe_a, em_sombra=em_sombra,
             )
         # eh_quimico e acao == NOTA_INTERNA: nota/histórico ficam para depois
         # do Passe B (item 5) — a pré-análise técnica SUBSTITUI a do Passe A
@@ -1237,12 +1245,15 @@ async def _executar(chamado_id: str) -> None:
     produto_form = dados_formulario.get("produto") if isinstance(dados_formulario, dict) else None
     texto_livre = f"{chamado.get('titulo') or ''} {chamado.get('descricao') or ''}"
     contexto_b = await contexto_quimico.montar_contexto_passe_b(settings, produto_form, texto_livre)
-    modelo_passe_b = settings.ia_triagem_model_passe_b or settings.ia_triagem_model
+    modelo_passe_b = settings.ia_triagem_model_passe_b or settings.ia_triagem_modelo_para(
+        eh_quimico=True
+    )
     inicio_b = time.monotonic()
     saida_b, erro_b, tokens_in_b, tokens_out_b = await _chamar_modelo(
         montar_mensagens_passe_b(chamado, contexto_b, resultado_anexos),
         settings,
         model=modelo_passe_b,
+        effort=effort_chamado,
         schema=SaidaPasseB,
     )
     duracao_ms_b = int((time.monotonic() - inicio_b) * 1000)

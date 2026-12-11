@@ -10,9 +10,9 @@ Decisões de arquitetura (ver plano da feature):
   FastAPI em ``criar_chamado`` — o mesmo mecanismo já usado para e-mail
   (:func:`app.notification.agendar_notificacao_email`). Nunca bloqueia o redirect
   da abertura.
-- **Provedor plugável** via API compatível com o formato OpenAI
+- **Provedor plugável** via Anthropic Messages API ou formato OpenAI
   (``/chat/completions``), pela camada única :mod:`app.ia.cliente` (F0/C2 da
-  frente de IA). Provedor atual: OpenAI / gpt-5.4-mini (decisão C5). Config em
+  frente de IA). Provedor atual: Anthropic / claude-sonnet-5 (effort medium). Config em
   :class:`app.config.Settings` (``ia_triagem_*``).
 - **Escrita de sistema**: a task roda fora do request do autor (o autor não pode
   escrever ``resumo_ia``). Grava via :func:`app.db.admin_connection` — a conexão
@@ -84,12 +84,13 @@ async def resumir_chamado(
     try:
         resposta = await cliente.completar_chat(
             mensagens=mensagens,
-            model=settings.ia_triagem_model,
+            model=settings.ia_triagem_modelo_para(eh_quimico=True),
             api_key=settings.ia_triagem_api_key,
             base_url=settings.ia_triagem_base_url,
             timeout_s=settings.ia_triagem_timeout_s,
             temperature=0.2,
             max_tokens=_MAX_TOKENS,
+            effort=settings.ia_triagem_effort_para(eh_quimico=True) or None,
         )
         return resposta.conteudo or None
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:

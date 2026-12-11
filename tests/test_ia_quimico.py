@@ -120,6 +120,7 @@ def _settings(**overrides) -> Settings:
         ia_triagem_api_key="k-triagem",
         ia_triagem_departamentos="Dpto Químico",
         ia_triagem_model="gpt-5.4-mini",
+        ia_triagem_model_quimico="",
         ia_triagem_base_url="https://api.openai.com/v1",
         ia_worker_database_url="postgresql://ia_worker:x@localhost/teste",
         # Explícito para não herdar IA_TRIAGEM_ANEXOS_ATIVO=true do `.env`
@@ -532,3 +533,40 @@ def test_protec_concentra_as_fichas_de_protec_e_protetivo():
     assert desconhecidas == []
     assert "ficha do protec" in fichas["PROTEC"]
     assert "ficha do protetivo" in fichas["PROTEC"]
+
+
+async def test_quimico_usa_modelo_e_effort_dedicados_diferentes_do_ti():
+    conn = FakeConn()
+    completar = AsyncMock(side_effect=[_resposta(_SAIDA_A_SUFICIENTE), _resposta(_SAIDA_B_OK)])
+    settings = _settings(
+        ia_triagem_model="claude-haiku-5-5",
+        ia_triagem_effort="high",
+        ia_triagem_model_quimico="claude-sonnet-5",
+        ia_triagem_effort_quimico="medium",
+        ia_triagem_base_url="https://api.anthropic.com",
+    )
+    with _patched(conn, settings, completar):
+        await triagem.executar_triagem("cid-q")
+
+    assert completar.await_count == 2
+    for chamada in completar.await_args_list:
+        assert chamada.kwargs["model"] == "claude-sonnet-5"
+        assert chamada.kwargs["effort"] == "medium"
+    assert [args[5] for args in conn.triagem_inserts] == ["claude-sonnet-5", "claude-sonnet-5"]
+    # Override opcional só para o Passe B continua prevalecendo.
+    conn2 = FakeConn()
+    completar2 = AsyncMock(side_effect=[_resposta(_SAIDA_A_SUFICIENTE), _resposta(_SAIDA_B_OK)])
+    settings_b = _settings(
+        ia_triagem_model="claude-haiku-5-5",
+        ia_triagem_effort="high",
+        ia_triagem_model_quimico="claude-sonnet-5",
+        ia_triagem_effort_quimico="medium",
+        ia_triagem_model_passe_b="claude-sonnet-5-5",
+        ia_triagem_base_url="https://api.anthropic.com",
+    )
+    with _patched(conn2, settings_b, completar2):
+        await triagem.executar_triagem("cid-q2")
+    assert [c.kwargs["model"] for c in completar2.await_args_list] == [
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+    ]

@@ -1511,3 +1511,22 @@ async def test_iniciar_reconciliacao_cria_task_quando_ligada():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_ti_usa_modelo_e_effort_gerais_ignorando_quimico():
+    conn = FakeConn(chamado={**_CHAMADO, "departamento": "TI"})
+    completar = AsyncMock(return_value=_resposta_ok())
+    settings = _settings(
+        ia_triagem_model="claude-haiku-5-5",
+        ia_triagem_effort="high",
+        ia_triagem_model_quimico="claude-sonnet-5",
+        ia_triagem_effort_quimico="medium",
+        ia_triagem_base_url="https://api.anthropic.com",
+    )
+    with _patched(conn, settings, completar):
+        await triagem.executar_triagem("cid-ti")
+
+    completar.assert_awaited_once()
+    assert completar.await_args.kwargs["model"] == "claude-haiku-5-5"
+    assert completar.await_args.kwargs["effort"] == "high"
+    assert conn.triagem_inserts[0][5] == "claude-haiku-5-5"

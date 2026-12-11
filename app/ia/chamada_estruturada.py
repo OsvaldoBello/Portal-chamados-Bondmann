@@ -21,6 +21,17 @@ def _soma_tokens(acumulado: int | None, novo: int | None) -> int | None:
     return (acumulado or 0) + novo
 
 
+def _limpar_cerca_json(texto: str) -> str:
+    """Remove cercas Markdown (ex.: ````json ... ````) eventualmente emitidas
+    pelo modelo antes de validar o JSON com Pydantic."""
+    limpo = texto.strip()
+    if limpo.startswith("```"):
+        linhas = limpo.splitlines()
+        if len(linhas) >= 3 and linhas[-1].strip() == "```":
+            return "\n".join(linhas[1:-1]).strip()
+    return limpo
+
+
 async def chamar_modelo_estruturado[SaidaT: BaseModel](
     mensagens: list[dict[str, Any]],
     *,
@@ -30,6 +41,7 @@ async def chamar_modelo_estruturado[SaidaT: BaseModel](
     timeout_s: float,
     max_tokens: int,
     schema: type[SaidaT],
+    effort: str | None = None,
 ) -> tuple[SaidaT | None, str | None, int | None, int | None]:
     """Uma chamada estruturada + 1 retry em JSON inválido.
 
@@ -49,13 +61,19 @@ async def chamar_modelo_estruturado[SaidaT: BaseModel](
                 timeout_s=timeout_s,
                 max_tokens=max_tokens,
                 json_mode=True,
+                effort=effort,
             )
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
             return None, f"provedor: {exc}", tokens_in, tokens_out
         tokens_in = _soma_tokens(tokens_in, resposta.tokens_entrada)
         tokens_out = _soma_tokens(tokens_out, resposta.tokens_saida)
         try:
-            return schema.model_validate_json(resposta.conteudo), None, tokens_in, tokens_out
+            return (
+                schema.model_validate_json(_limpar_cerca_json(resposta.conteudo)),
+                None,
+                tokens_in,
+                tokens_out,
+            )
         except ValidationError as exc:
             erro = f"json_invalido: {exc.error_count()} erro(s) de schema"
             continue

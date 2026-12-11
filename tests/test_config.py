@@ -61,12 +61,16 @@ _ENVS_IA = (
     "IA_TRIAGEM_DEPARTAMENTOS",
     "IA_TRIAGEM_MODO_SOMBRA",
     "IA_TRIAGEM_MODEL",
+    "IA_TRIAGEM_MODEL_QUIMICO",
     "IA_TRIAGEM_MODEL_PASSE_B",
+    "IA_TRIAGEM_EFFORT",
+    "IA_TRIAGEM_EFFORT_QUIMICO",
     "IA_TRIAGEM_BASE_URL",
     "IA_TRIAGEM_API_KEY",
     "IA_TRIAGEM_TIMEOUT_S",
     "IA_TRIAGEM_MAX_RODADAS",
     "IA_WORKER_DATABASE_URL",
+    "WHATSAPP_INTAKE_MODEL",
     "GROQ_API_KEY",
     "GROQ_MODEL",
     "GROQ_BASE_URL",
@@ -91,13 +95,36 @@ def test_ia_triagem_defaults_desligados(monkeypatch: pytest.MonkeyPatch):
     assert s.ia_triagem_em_sombra("TI") is True
     # Limiar de confiança das perguntas: BAIXA (decisão do usuário 2026-07-24).
     assert s.ia_triagem_perguntas_confianca_minima == "BAIXA"
-    assert s.ia_triagem_model == "gpt-5.4-mini"
+    assert s.ia_triagem_model == "claude-haiku-5-5"
+    assert s.ia_triagem_model_quimico == "claude-sonnet-5"
     assert s.ia_triagem_model_passe_b == ""
-    assert s.ia_triagem_base_url == "https://api.openai.com/v1"
+    assert s.ia_triagem_effort == "high"
+    assert s.ia_triagem_effort_normalizado == "high"
+    assert s.ia_triagem_effort_quimico == "medium"
+    assert s.ia_triagem_effort_quimico_normalizado == "medium"
+    assert s.ia_triagem_base_url == "https://api.anthropic.com"
+    assert s.whatsapp_intake_model == "claude-haiku-5-5"
+    assert s.ia_triagem_modelo_para(eh_quimico=False) == "claude-haiku-5-5"
+    assert s.ia_triagem_modelo_para(eh_quimico=True) == "claude-sonnet-5"
+    assert s.ia_triagem_effort_para(eh_quimico=False) == "high"
+    assert s.ia_triagem_effort_para(eh_quimico=True) == "medium"
     assert s.ia_triagem_api_key == "" and s.ia_resumo_ativo is False
     assert s.ia_triagem_timeout_s == 30.0  # C6
     assert s.ia_triagem_max_rodadas == 3
     assert s.ia_worker_database_url == ""
+
+
+def test_ia_triagem_effort_normalizado(monkeypatch: pytest.MonkeyPatch):
+    for nivel in ("LOW", "medium", " High ", "xhigh", "max"):
+        norm = nivel.strip().lower()
+        assert _settings_ia(monkeypatch, ia_triagem_effort=nivel).ia_triagem_effort_normalizado == norm
+        assert _settings_ia(monkeypatch, ia_triagem_effort_quimico=nivel).ia_triagem_effort_quimico_normalizado == norm
+    assert _settings_ia(monkeypatch, ia_triagem_effort="").ia_triagem_effort_normalizado == ""
+    assert _settings_ia(monkeypatch, ia_triagem_effort_quimico="").ia_triagem_effort_quimico_normalizado == ""
+    assert _settings_ia(monkeypatch, ia_triagem_effort="invalido").ia_triagem_effort_normalizado == "high"
+    assert _settings_ia(monkeypatch, ia_triagem_effort_quimico="invalido").ia_triagem_effort_quimico_normalizado == "medium"
+    s_herda = _settings_ia(monkeypatch, ia_triagem_model="claude-haiku-5-5", ia_triagem_model_quimico="")
+    assert s_herda.ia_triagem_modelo_para(eh_quimico=True) == "claude-haiku-5-5"
 
 
 def test_ia_triagem_anexos_defaults_desligados(monkeypatch: pytest.MonkeyPatch):

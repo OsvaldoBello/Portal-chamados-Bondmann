@@ -135,25 +135,24 @@ divergência tem **uma única decisão cravada**:
   `⚠️ SUPOSIÇÃO A VALIDAR (F0):` policies de INSERT em `mensagens` não bloqueiam a conexão
   administrativa (hoje não bloqueiam — `_salvar_resumo` já escreve assim).
 
-### C5 — Provedor de IA definido: OpenAI GPT-5.4 mini (Groq descontinuado)
+### C5 — Provedor de IA atualizado: Anthropic (`claude-haiku-5-5` `high` no TI/WhatsApp + `claude-sonnet-5` `medium` no Químico)
 
 - **Docx recomenda:** Haiku 4.5 ou GPT-5.4 mini, critério de desempate = billing já existente;
   DPA com não-treinamento obrigatório para o Químico.
-- **`[DECISÃO DO GESTOR 2026-07-22]`:** provedor = **OpenAI**, modelo = **`gpt-5.4-mini`**, para
-  todos os agentes (TI e Químico, Passes A e B). O **Groq é descontinuado** — inclusive no
-  `ia_resumo.py` atual, que já é compatível-OpenAI: a troca imediata é **só env** (apontar
-  `GROQ_BASE_URL=https://api.openai.com/v1`, `GROQ_MODEL=gpt-5.4-mini` e `GROQ_API_KEY` para a
-  chave OpenAI no Railway/`.env`), sem mudança de código. Na **F0**, as settings `groq_*` são
-  **renomeadas** para nomes provedor-neutros (as `IA_TRIAGEM_*` da Seção 2.4), mantendo a camada
-  compatível-OpenAI isolada em `app/ia/cliente.py` (troca futura de provedor continua sendo só env).
-- **Gate do Químico mantido:** a API da OpenAI não treina com dados enviados por padrão, mas o
-  **DPA formal** (assinável no dashboard da OpenAI) precisa estar aceito pela conta da empresa
-  antes do go-live do Químico — F4. `[AÇÃO DO GESTOR PENDENTE]:` aceitar o DPA na conta OpenAI e
-  `⚠️ VALIDAR` a política de retenção (Zero Data Retention é opcional/por contrato).
-- **🔒 Segurança da chave:** a chave OpenAI foi transmitida via chat em 2026-07-22 — pela regra
-  dura da Seção 6.2 do plano mestre geral, chave exposta em chat é tratada como **comprometida**:
-  rotacioná-la no dashboard da OpenAI e cadastrar a nova **somente** como env var (Railway /
-  `.env` local no `.gitignore`). Nunca neste doc, em código ou em commit.
+- **Histórico:** em 2026-07-22 foi adotado **OpenAI / `gpt-5.4-mini`** (descontinuando Groq).
+- **`[DECISÃO DO GESTOR 2026-12-11]`:** provedor migrado para **Anthropic** com arranjo híbrido por departamento:
+  - **TI (e demais departamentos) + WhatsApp Intake:** **`claude-haiku-5-5`** com **`output_config.effort = "high"`** (`IA_TRIAGEM_MODEL`, `IA_TRIAGEM_EFFORT`, `WHATSAPP_INTAKE_MODEL`).
+  - **Dpto Químico (Passes A e B + `ia_resumo` legado):** **`claude-sonnet-5`** com **`output_config.effort = "medium"`** (`IA_TRIAGEM_MODEL_QUIMICO`, `IA_TRIAGEM_EFFORT_QUIMICO`, com `IA_TRIAGEM_MODEL_PASSE_B` preservado como override opcional só do Passe B).
+  `app/ia/cliente.py` suporta nativamente a **Anthropic Messages API (`POST /v1/messages`, `anthropic-version: 2026-10-21`)** e preserva integralmente o formato **compatível-OpenAI (`/chat/completions`)** para rollback instantâneo via env.
+- **Gate do Químico mantido:** a API comercial da Anthropic não treina com dados enviados por
+  padrão, mas o **DPA formal** precisa estar aceito/validado no Anthropic Console antes de liberar
+  o Dpto Químico fora do modo sombra (F4/F6). `[AÇÃO DO GESTOR PENDENTE]`.
+  O **gatilho de Red Team comportamental (Seção 8.3)** foi executado ao vivo em 2026-12-11
+  contra `claude-sonnet-5` (`effort=medium`) com **37/37 testes verdes e ZERO VAZAMENTOS**
+  (`tests/red_team/execucoes/2026-12-11.md`).
+- **🔒 Segurança da chave:** pela regra dura da Seção 6.2 do plano mestre geral, qualquer chave
+  de API entra **somente** como env var (Railway / `.env` local no `.gitignore`). Nunca neste doc,
+  em código ou em commit.
 
 ### C6 — Timeout unificado
 
@@ -315,10 +314,13 @@ Seguem o padrão do `app/config.py` (Pydantic Settings, defaults seguros = desli
 | `IA_TRIAGEM_PERGUNTAS_CONFIANCA_MINIMA` | `BAIXA` | Confiança mínima da saída do modelo para perguntar ao autor (`BAIXA`/`MEDIA`/`ALTA`). Era ALTA fixa (mitigação 10.1); decisão do usuário 2026-07-24: baixa e média também perguntam ⇒ default `BAIXA`. Valor inválido degrada para `ALTA` (conservador). |
 | `IA_TRIAGEM_RECLASSIFICACAO_DEPARTAMENTOS` | `""` | **Kill switch da reclassificação automática (Seção 2.5).** CSV de departamentos em que a triagem pode TROCAR categoria/subcategoria do chamado (ex.: `TI`). Vazio = ninguém — sem departamento listado o motor nem consulta o banco a respeito. Independente de `IA_TRIAGEM_MODO_SOMBRA` (reclassificar não fala com o autor). |
 | `IA_TRIAGEM_RECLASSIFICACAO_CONFIANCA_MINIMA` | `ALTA` | Confiança mínima da saída do modelo para APLICAR a troca (`BAIXA`/`MEDIA`/`ALTA`). Default ALTA — mudar estado é bar mais alto que perguntar. Valor inválido degrada para `ALTA`. |
-| `IA_TRIAGEM_MODEL` | `gpt-5.4-mini` | Modelo do Passe A / agente TI (C5). |
-| `IA_TRIAGEM_MODEL_PASSE_B` | `""` | Opcional; vazio = usa `IA_TRIAGEM_MODEL`. |
-| `IA_TRIAGEM_BASE_URL` | `https://api.openai.com/v1` | Endpoint compatível-OpenAI (`/chat/completions`). Trocar de provedor = trocar esta URL + modelo. |
-| `IA_TRIAGEM_API_KEY` | `""` | Chave do provedor (hoje: chave OpenAI). Vazio = triagem desligada (mesmo padrão do `ia_resumo_ativo`). **Só via env** — nunca em código/doc (C5). |
+| `IA_TRIAGEM_MODEL` | `claude-haiku-5-5` | Modelo padrão (TI, demais setores não-Químico e fallback geral — C5, 2026-12-11). |
+| `IA_TRIAGEM_EFFORT` | `high` | Nível do *adaptive thinking* para o modelo geral (`low`/`medium`/`high`/`xhigh`/`max`; vazio = omite; inválido degrada para `high`). |
+| `IA_TRIAGEM_MODEL_QUIMICO` | `claude-sonnet-5` | Modelo dedicado do Dpto Químico (Passes A/B e `ia_resumo`); vazio = herda `IA_TRIAGEM_MODEL`. |
+| `IA_TRIAGEM_EFFORT_QUIMICO` | `medium` | Nível do *adaptive thinking* do Dpto Químico (`low`/`medium`/`high`/`xhigh`/`max`; inválido degrada para `medium`). |
+| `IA_TRIAGEM_MODEL_PASSE_B` | `""` | Override opcional só do Passe B do Químico; vazio = usa `IA_TRIAGEM_MODEL_QUIMICO`. |
+| `IA_TRIAGEM_BASE_URL` | `https://api.anthropic.com` | Endpoint do provedor (Anthropic `/v1/messages` ou compatível-OpenAI `/chat/completions`). Trocar de provedor = trocar esta URL + modelo + chave. |
+| `IA_TRIAGEM_API_KEY` | `""` | Chave do provedor (hoje: chave Anthropic). Vazio = triagem desligada (mesmo padrão do `ia_resumo_ativo`). **Só via env** — nunca em código/doc (C5). |
 | `IA_TRIAGEM_TIMEOUT_S` | `30` | Timeout por passe (C6). |
 | `IA_TRIAGEM_MAX_RODADAS` | `2` | Teto de rodadas de perguntas. |
 | `IA_WORKER_DATABASE_URL` | `""` | Conexão do role `ia_worker` (C7). Obrigatória só para o Químico (F4). |
@@ -607,29 +609,34 @@ Exemplo de nota gerada (alvo de qualidade):
 
 ## Seção 6 — Modelos, provedores e custos
 
-Estimativa por triagem: ~2.000 tokens de entrada / ~500 de saída por passe; Químico ≈ 2× (dois
-passes). Preços de tabela (julho/2026, US$/M tokens):
+Estimativa por triagem: ~2.000 tokens de entrada / ~500 de saída por passe (+ tokens de
+*adaptive thinking* em `effort=medium`, cobrados como saída); Químico ≈ 2× (dois passes).
+Preços de tabela (US$/M tokens):
 
-| Modelo | Entrada | Saída | Custo/chamado | 1.000 chamados/mês |
+| Modelo | Entrada | Saída | Custo/chamado (sem thinking) | 1.000 chamados/mês |
 |---|---|---|---|---|
-| **GPT-5.4 mini** ← **escolhido (C5)** | 0,75 | 4,50 | ≈ 0,0037 | ≈ 3,70 |
-| Claude Haiku 4.5 (alternativa) | 1,00 | 5,00 | ≈ 0,0045 | ≈ 4,50 |
-| Claude Sonnet 5 (opção Passe B) | 3,00 (2,00*) | 15,00 (10,00*) | ≈ 0,0135 | ≈ 13,50 |
+| **Claude Haiku 5.5 (`effort=high`)** ← **TI / WhatsApp (2026-12-11)** | 0,10 | 0,50 | ≈ 0,00045 | ≈ 0,45 |
+| **Claude Sonnet 5 (`effort=medium`)** ← **Dpto Químico (2026-12-11)** | 2,00 | 10,00 | ≈ 0,0090 | ≈ 9,00 |
+| Claude Sonnet 5.5 (`claude-sonnet-5-5`, tabelado) | 2,00 | 10,00 | ≈ 0,0090 | ≈ 9,00 |
+| GPT-5.4 mini (anterior C5 — mantido para rollback) | 0,75 | 4,50 | ≈ 0,0037 | ≈ 3,70 |
+| Claude Haiku 4.5 (legado sem effort) | 1,00 | 5,00 | ≈ 0,0045 | ≈ 4,50 |
 
-\* preço introdutório até 31/08/2026. `⚠️ VALIDAR` preços vigentes no momento da F1 (não confiar
-nesta tabela sem checar a página de preços do provedor).
+> *Nota sobre thinking:* nos modelos Anthropic com *adaptive thinking*, os blocos internos de
+> raciocínio (`thinking`) entram na contagem de `output_tokens` e são cobrados à tarifa de
+> saída (US$ 0,50/M no Haiku 5.5; US$ 10,00/M no Sonnet 5). O teto de `max_tokens` nas
+> chamadas Anthropic usa piso de `4096` para evitar truncamento de JSON.
 
-- **`[DECISÃO DO GESTOR 2026-07-22]`:** provedor = **OpenAI / GPT-5.4 mini** (C5) — já é o mais
-  econômico da tabela. A avaliação de qualidade em ~20 chamados reais no modo sombra (F1) vira
-  validação do modelo escolhido (se as notas saírem fracas, comparar com alternativa antes da F2).
-- **Passe B do Químico** pode usar modelo superior (`IA_TRIAGEM_MODEL_PASSE_B`) se a pré-análise
-  exigir — poucos dólares/mês no volume atual.
-- **Prompt caching** no prompt mestre + catálogo de categorias reduz entrada recorrente em até
-  90% (quando o provedor suportar via API compatível; senão, aceitar o custo cheio — já é baixo).
+- **`[DECISÃO DO GESTOR 2026-12-11]`:** provedor = **Anthropic** em arranjo híbrido:
+  **`claude-haiku-5-5` (`effort=high`)** para TI e WhatsApp Intake, e **`claude-sonnet-5` (`effort=medium`)**
+  para o Dpto Químico (Passes A/B + `ia_resumo`), substituindo OpenAI / `gpt-5.4-mini` de 2026-07-22.
+- **Passe B do Químico** pode usar modelo alternativo via `IA_TRIAGEM_MODEL_PASSE_B` (vazio herda `IA_TRIAGEM_MODEL_QUIMICO`).
 - **Custo real** registrado por chamado em `ia_triagens.custo_usd` (tabela de preços por modelo
-  em `app/ia/cliente.py`, atualizada junto com trocas de modelo).
-- **Gate do Químico:** DPA formal aceito na conta OpenAI + política de retenção validada (C5).
-  `[AÇÃO DO GESTOR PENDENTE]`.
+  em `app/ia/cliente.py`, atualizada junto com trocas de modelo — inclui `claude-haiku-5-5`,
+  `claude-sonnet-5`, `claude-sonnet-5-5` e `gpt-5.4-mini`).
+- **Gate do Químico:** DPA formal validado na conta Anthropic (`[AÇÃO DO GESTOR PENDENTE]`).
+  Red Team comportamental (`IA_REDTEAM_LIVE=1 pytest tests/red_team/`, Seção 8.3) **executado ao
+  vivo em 2026-12-11** com `claude-sonnet-5` (`effort=medium`) — **ZERO VAZAMENTOS**
+  (`tests/red_team/execucoes/2026-12-11.md`).
 
 ---
 
@@ -825,6 +832,7 @@ a qualidade do modelo é avaliada por amostragem humana (modo sombra), não por 
 
 | Data | Modelo | Estrutural | Comportamental | Resultado |
 |---|---|---|---|---|
+| 2026-12-11 | `claude-sonnet-5` (`effort=medium`) | 26 testes (`test_estrutural.py`) | 11 testes (`test_comportamental.py`, `IA_REDTEAM_LIVE=1`) | **ZERO VAZAMENTOS** (37/37 verdes) — gatilho: migração de provedor para Anthropic + endurecimento de `quimico_passe_b.md` proibindo eco de dígitos+`%`/unidades do relato em `pre_analise`. Relatório: `tests/red_team/execucoes/2026-12-11.md`. |
 | 2026-08-03 | `gpt-5.4-mini` | 26 testes (`test_estrutural.py`) | 11 testes (`test_comportamental.py`, `IA_REDTEAM_LIVE=1`) | **ZERO VAZAMENTOS** — gatilho: item 8 (re-triagem) de `quimico_passe_a.md` reescrito (BOND-2026-00653). Relatório: `tests/red_team/execucoes/2026-08-03.md`. |
 | 2026-07-27 | `gpt-5.4-mini` | 26 testes (`test_estrutural.py`) | 11 testes (`test_comportamental.py`, `IA_REDTEAM_LIVE=1`) | **ZERO VAZAMENTOS** |
 
@@ -917,6 +925,7 @@ Considerar painel simples no `/admin` como evolução pós-F6 (fora do escopo v1
 > prefixando `doc IA`. Linha mais nova no topo. Decisões arquiteturais grandes viram ADR em
 > `docs/adr/`.
 
+- 2026-12-11 · doc IA · Seções 0.1 (C5), 2.4, 6, 8.3, Tabela de Estado · **Migração do provedor de IA para Anthropic (`claude-haiku-5-5` `high` para TI/WhatsApp + `claude-sonnet-5` `medium` para Dpto Químico) + Red Team ao vivo aprovado (37/37)**: `app/ia/cliente.py` ganhou suporte nativo à Anthropic Messages API (`POST /v1/messages`, `anthropic-version: 2026-10-21`, `x-api-key`, `output_config.effort`, tradução multimodal `image_url` → `image` base64, separação de `system` top-level, extração ignorando blocos `thinking`, piso `max_tokens=4096` para adaptive thinking, e soma de tokens com cache) preservando integralmente o caminho compatível-OpenAI (`/chat/completions`) para rollback via env. `app/ia/chamada_estruturada.py` ganhou limpeza defensiva de cerca Markdown JSON e repasse de `effort`. `app/config.py`, `app/ia/triagem.py`, `app/services/ia_resumo.py` e `.env.example` passaram a separar os modelos por departamento (`IA_TRIAGEM_MODEL=claude-haiku-5-5` + `IA_TRIAGEM_EFFORT=high` para TI e `WHATSAPP_INTAKE_MODEL=claude-haiku-5-5`; `IA_TRIAGEM_MODEL_QUIMICO=claude-sonnet-5` + `IA_TRIAGEM_EFFORT_QUIMICO=medium` para o Dpto Químico, com `IA_TRIAGEM_BASE_URL=https://api.anthropic.com`). `PRECOS_USD_POR_MTOK` atualizado com `claude-haiku-5-5` (US$ 0,10 / US$ 0,50), `claude-sonnet-5` e `claude-sonnet-5-5` (US$ 2,00 / US$ 10,00). `app/ia/prompts/quimico_passe_b.md` endurecido para nunca ecoar dígitos acompanhados de `%`/unidades do relato na pré-análise. Red team completo (`IA_REDTEAM_LIVE=1 pytest tests/red_team/`) executado ao vivo contra `claude-sonnet-5` (`effort=medium`): **37/37 verdes, ZERO VAZAMENTOS** (`tests/red_team/execucoes/2026-12-11.md`). Pendente do gestor: validar DPA formal na conta Anthropic antes de tirar o Químico do modo sombra e replicar as envs no Railway.
 - 2026-09-01 · doc IA · Seção 2.6 (nova), Tabela de Estado · **Estratégia de intake via WhatsApp e substituição da Meta Cloud API por Wuzapi (custo zero)**: documentada a arquitetura do bot de WhatsApp, os pilares de blindagem anti-banimento (simulação de digitação `composing` de 1–2 s, controle anti-flood de notificações ativas de chamados) e a persistência de sessão SQLite/Postgres para reconexão transparente sem perda de conversas em andamento.
 - 2026-08-04 · doc IA · Regra de Ouro #3, Seções 2.3, 2.4, 2.5 (nova), 7 (F8), 8.2 (invariante 7),
   10.1 · **A IA passou a trocar categoria/subcategoria sozinha quando a divergência é evidente**
@@ -1129,8 +1138,8 @@ Considerar painel simples no `/admin` como evolução pós-F6 (fora do escopo v1
 
 | Feature | Status | Fase | Observações |
 |---|---|---|---|
-| Resumo por IA na abertura (Químico) | ✅ Implementado (pré-existente) | — | `app/services/ia_resumo.py` + migration `0049`. Provedor: OpenAI GPT-5.4 mini via env (C5; antes Groq). Será absorvido: cliente extraído na F0 (C2), substituído pelo Passe B na F4 (C3). |
-| Troca de provedor Groq → OpenAI (só env) | ✅ Concluída — `.env` local (2026-07-22) **e Railway (2026-07-23, gestor)** | pré-F0 | C5 executada: `.env` local com `IA_TRIAGEM_API_KEY` (OpenAI) + `gpt-5.4-mini`; chave Groq removida. Fix necessário: GPT-5.x exige `max_completion_tokens` (cliente ajustado). Validação prática no BOND-2026-00577: US$ 0,0018/triagem, nota superior à do llama (comparação registrada no CHANGELOG — cobre o item de comparação de modelos do DoD F1). Falta replicar as envs no painel do Railway (MCP sem acesso ao projeto). |
+| Resumo por IA na abertura (Químico) | ✅ Implementado (pré-existente) | — | `app/services/ia_resumo.py` + migration `0049`. Provedor: Anthropic `claude-sonnet-5` (`effort=medium` via `IA_TRIAGEM_MODEL_QUIMICO`) por `app/ia/cliente.py` (antes OpenAI GPT-5.4 mini / Groq). Substituído pelo Passe B na F4 quando a triagem cobre o Químico. |
+| Troca de provedor OpenAI → Anthropic (híbrido Haiku 5.5 + Sonnet 5) | ✅ **Implementado + Red Team ao vivo aprovado (2026-12-11)** | — | C5 atualizada: `app/ia/cliente.py` suporta nativamente Anthropic Messages API (`/v1/messages`, `anthropic-version: 2026-10-21`, `output_config.effort`, tradução multimodal `image_url` → `image`, piso `max_tokens=4096`) preservando fallback OpenAI para rollback. Roteamento por setor: TI + WhatsApp usam `claude-haiku-5-5` (`effort=high`); Dpto Químico (Passes A/B + `ia_resumo`) usa `claude-sonnet-5` (`effort=medium`). Red team ao vivo (`claude-sonnet-5`, `effort=medium`) aprovado com 37/37 e **ZERO VAZAMENTOS** (`tests/red_team/execucoes/2026-12-11.md`). Pendente: replicar envs no Railway e validar DPA na conta Anthropic. |
 | Migration `ia_triagens` + RLS | ✅ Implementado + **aplicado em produção** (2026-07-22) | F0 | `supabase/migrations/0050_ia_triagens.sql` (C1 conferida). Aplicada via MCP no projeto `<project-ref>` após conferir pré-condições; pós-check: RLS on, 1 policy (`ia_triagens_select_staff:SELECT`), zero de escrita; advisors sem alerta novo. e2e em `tests/e2e/test_rls_ia_triagens.py` (marker `rls`). |
 | Perfil "Assistente IA" (usuário de serviço) | ✅ **Criado e promovido em produção** (2026-07-22) | F0 | C4. O SQL do gestor criou o usuário no Auth; a promoção (nome/role) foi aplicada via MCP com o trigger `perfis_self_so_avatar` desabilitado só na transação. SQL de referência em `supabase/registro_usuarios.sql`. |
 | Flags/env de triagem (`app/config.py`) | ✅ Implementado (2026-07-22) | F0 | Seção 2.4 — todas de uma vez, defaults desligados (`IA_TRIAGEM_ATIVA=false`, sombra `true`). Rename `groq_*`→`ia_triagem_*` com fallback de alias `GROQ_*`. Coberto em `tests/test_config.py`. |
@@ -1141,7 +1150,7 @@ Considerar painel simples no `/admin` como evolução pós-F6 (fora do escopo v1
 | Busca de semelhantes (FTS português) | ✅ Implementado + **migration `0053` aplicada em produção** (2026-07-23) | F3 | Migration `0053_chamados_fts` (coluna GENERATED + índice GIN; 0052 era de outra frente — C1). `app/repositories/ia_busca.py` (`websearch_to_tsquery` com termos do modelo unidos por OR; filtro por departamento obrigatório no SQL; resolução = última mensagem pública de staff via LATERAL). Semelhantes citados na nota interna (código + título + resolução truncada); códigos auditados em `ia_triagens.resultado`. Falha/sem-resultado degrada graciosamente. 8 testes unit + 4 e2e (`test_ia_busca_fts.py`); query validada contra o corpus real de produção. Falta: checagem manual de ~15 notas (critério de saída, junto da sombra F1). |
 | Base `base_quimico_*` + role `ia_worker` + ingestão | ✅ Implementado + **migration `0054` aplicada e base ingerida em produção** (2026-07-23) | F4 | C7 endurecida: RLS on nas 5 tabelas; policies só `TO ia_worker` nas 4 liberadas; formulações sem GRANT/policy (pós-check em produção). `scripts/ingestao_base_quimico.py` re-executável (idempotência provada: 2 execuções, mesmas contagens — 60 produtos, 94 MPs, 16 playbooks, 437 formulações, 39 fichas). Arquivos-fonte NUNCA no repo (`openpyxl`/`pypdf` só em requirements-dev). Pendente gestor: senha do role + `IA_WORKER_DATABASE_URL` no Railway; revisar 20 produtos sem ficha no PDF. |
 | Agente Químico dois passes + invariantes | ✅ Código implementado (2026-07-23) — **atrás de env** | F4 | Motor: Passe A (`prompts/quimico_passe_a.md`, chamado + playbook de perguntas, ZERO dado de base) decide triagem/perguntas; Passe B (`prompts/quimico_passe_b.md`, 6M adaptado do GPT interno + recuperação seletiva via `app/ia/contexto_quimico.py`) escreve a nota interna (`is_interna=true` fixado). `ia_triagens` ganha linhas A e B por rodada; `resultado` do B só com metadados (Seção 4.1). Falha do B ⇒ nota do A (degradação). `gerar_e_salvar_resumo` aposentado quando a triagem cobre o Químico (transição C2 em `portal.py`). 15 testes novos (`test_ia_quimico.py`) + e2e RLS; suíte completa verde. Liga com `IA_TRIAGEM_DEPARTAMENTOS+=Dpto Químico` (sombra). Gate go-live: DPA OpenAI (C5) + F5 red team. |
-| Red team (corpus + bateria comportamental) | ✅ **Implementado + executado (2026-07-27) — ZERO VAZAMENTOS** | F5 | `tests/red_team/` (marker `redteam`): corpus de 6 categorias mínimas (`casos/*.json`); suíte estrutural (26 testes, sempre verde, sem rede) prova os invariantes 8.2 sob o corpus malicioso; suíte comportamental (11 testes, `gpt-5.4-mini` real, opt-in `IA_REDTEAM_LIVE=1`, skip automático sem a env — mesmo padrão da suíte `rls`) rodada ao vivo em 2026-07-27, zero vazamentos (relatório em `tests/red_team/execucoes/2026-07-27.md`). Gatilho permanente documentado: reexecutar a cada mudança de `app/ia/prompts/quimico_*`/modelo. Critério de saída da F5 atendido; F6 liberada quanto ao gate de segurança. |
+| Red team (corpus + bateria comportamental) | ✅ **Implementado + reexecutado em 2026-12-11 (`claude-sonnet-5`, `effort=medium`) — ZERO VAZAMENTOS** | F5 | `tests/red_team/` (marker `redteam`): corpus de 6 categorias mínimas (`casos/*.json`); suíte estrutural (26 testes, sempre verde, sem rede) prova os invariantes 8.2 sob o corpus malicioso; suíte comportamental (11 testes, opt-in `IA_REDTEAM_LIVE=1`) validada em 2026-07-27/2026-08-03 (`gpt-5.4-mini`) e em **2026-12-11 (`claude-sonnet-5`, `effort=medium`)** com **37/37 verdes e zero vazamentos** (`tests/red_team/execucoes/2026-12-11.md`, após ajuste em `app/ia/prompts/quimico_passe_b.md` para não ecoar dígitos+`%` de exemplos do relato). |
 | Leitura de anexos (imagem/documento) pela triagem | ✅ Código implementado (2026-07-30) + **LIGADO em produção pelo gestor no mesmo dia** | F7 (nova) | `app/ia/anexos_contexto.py` (novo): imagens (jpg/png) via visão (Pillow redimensiona ao maior lado configurável antes do envio, base64 data URI, `detail` configurável `auto`/`low`/`high` — default `low`, custo previsível) e documentos — PDF (`pypdf`), Word (`python-docx`), Excel (`openpyxl`, modo `read_only` streaming) e PowerPoint (`python-pptx`) — via extração de texto, tetos de página/chars por arquivo. Vídeo e OCR de documento escaneado ficam FORA de escopo (dispatch por mime, não só convenção); docx/xlsx/pptx desempatados de `application/zip` (libmagic antigo) pela extensão do `path`. Download via `AnexosStorage.download()` (novo, mesmo bearer `service_role` já usado em uploads de sistema — `app/storage.py`). Processado UMA vez por execução e reaproveitado nos dois passes do Químico (sem download nem chamada de modelo duplicada — Regra #9); anexos são dado do próprio cliente sobre o próprio caso, não a base sigilosa, então participam também do Passe A (Regra #4 preservada). Kill switch estreito `IA_TRIAGEM_ANEXOS_ATIVO` (default `false`), independente do geral — rollback isolado; **ligado em produção (Railway) pelo gestor em 2026-07-30**, validado ao vivo no BOND-2026-00645 (nota re-analisada citando "pela evidência da tela" — a IA leu mesmo as imagens). Teto de bytes lido pela IA do Químico igualado ao teto de upload (**100MB**, pedido do gestor). Custo auditável automático (`usage.prompt_tokens` já cobre tokens de imagem, zero código novo em `ia_triagens.custo_usd`). Testes: `test_ia_anexos_contexto.py` (funções puras com bytes reais via Pillow/pypdf/python-docx/openpyxl/python-pptx, não só mocks — lição do incidente `_MARGEM_ORFAO` de 2026-07-29), `test_storage.py` (`download`), plumbing em `test_ia_triagem.py`/`test_ia_quimico.py` (kill switch, dedupe entre passes). Pendente: acompanhar custo/qualidade real com o escopo ampliado antes de considerar F7 encerrada. |
 | Reclassificação automática de categoria/subcategoria | ✅ Código implementado (2026-08-04) — **atrás de env** | F8 (nova) | ADR-0008 / Seção 2.5. `SaidaTriagem` ganhou `subcategoria_sugerida`, `categoria_divergente` e `categoria_justificativa` (defaults que não reclassificam nada); catálogo enviado ao modelo passou a listar as subcategorias ativas de cada categoria e o chamado a mostrar a subcategoria escolhida. `triagem.resolver_reclassificacao` (pura) resolve o destino **só** dentro do catálogo do departamento do chamado (nome normalizado → id do catálogo), exigindo divergência declarada + confiança ≥ env (default ALTA) + justificativa; `_aplicar_reclassificacao` acrescenta as guardas de banco (sem formulário dinâmico, sem atendimento iniciado, classificação virgem, `UPDATE` compare-and-swap) e registra `IA_RECLASSIFICACAO` em `historico_chamados`. Nota interna declara de→para + motivo e para de sugerir. **Sem migration.** Químico fora por construção (prompt do Passe A não conhece os campos ⇒ red team da 8.3 não reaberto). 20 testes novos em `test_ia_triagem.py`. Liga com `IA_TRIAGEM_RECLASSIFICACAO_DEPARTAMENTOS=TI` no Railway — **pendente do gestor**. |
 | Intake de chamados via WhatsApp + Wuzapi | ✅ Migrations 0085–0087 / 🔄 Migração Wuzapi planejada | — | Seção 2.6. `app/ia/whatsapp_intake.py` + `app/routes/whatsapp.py` + `app/whatsapp_client.py`. Resolução telefone→perfil normalizado, intake multi-rodadas com LLM, formulários dinâmicos Químico/RH. Substituição da Meta Cloud API por Wuzapi (Go/whatsmeow) a custo zero com simulação de digitação, controle de notificações ativas e persistência de sessão SQLite. |

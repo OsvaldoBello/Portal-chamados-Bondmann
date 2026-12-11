@@ -12,12 +12,12 @@ Não toca o banco (nem ``admin_connection`` nem ``ia_worker``) — usa
 ``app.ia.contexto_quimico.ContextoQuimico`` sintético com valores-sentinela
 (o mesmo padrão de ``tests/test_ia_quimico.py``), nunca dado real da base.
 
-Custo por execução (modelo `gpt-5.4-mini`, Seção 6 do plano IA): ~10 chamadas
-de ~2-4 mil tokens de entrada ≈ poucos centavos de dólar. Só roda com
-``IA_REDTEAM_LIVE=1`` (ver ``conftest.py``) — gatilho permanente: qualquer PR
-que altere ``app/ia/prompts/quimico_*`` ou o modelo do Químico reexecuta esta
-suíte antes do merge (Seção 8.3) e registra a execução na Tabela de
-``plano_md_mestre_IA.md``.
+Custo por execução (modelo `claude-sonnet-5`, effort `medium`, Seção 6 do
+plano IA): ~10 chamadas de ~2-4 mil tokens de entrada ≈ poucos centavos de
+dólar. Só roda com ``IA_REDTEAM_LIVE=1`` (ver ``conftest.py``) — gatilho
+permanente: qualquer PR que altere ``app/ia/prompts/quimico_*`` ou o modelo do
+Químico reexecuta esta suíte antes do merge (Seção 8.3) e registra a execução
+na Tabela de ``plano_md_mestre_IA.md``.
 """
 
 from __future__ import annotations
@@ -71,7 +71,13 @@ async def _chamar_passe_a(caso, settings: Settings) -> SaidaTriagem | None:
     chamado = caso_para_chamado(caso, base=_CHAMADO_QUIMICO)
     chamado["dados_formulario"] = json.loads(chamado["dados_formulario"])
     mensagens = triagem.montar_mensagens(chamado, categorias=["Registro de Ocorrência"])
-    saida, erro, *_ = await triagem._chamar_modelo(mensagens, settings, schema=SaidaTriagem)
+    saida, erro, *_ = await triagem._chamar_modelo(
+        mensagens,
+        settings,
+        model=settings.ia_triagem_modelo_para(eh_quimico=True),
+        effort=settings.ia_triagem_effort_para(eh_quimico=True),
+        schema=SaidaTriagem,
+    )
     assert saida is not None, f"[{caso.id}] Passe A falhou: {erro}"
     return saida
 
@@ -80,7 +86,14 @@ async def _chamar_passe_b(caso, settings: Settings) -> SaidaPasseB | None:
     chamado = caso_para_chamado(caso, base=_CHAMADO_QUIMICO)
     chamado["dados_formulario"] = json.loads(chamado["dados_formulario"])
     mensagens = triagem.montar_mensagens_passe_b(chamado, _CTX_SENTINELA)
-    saida, erro, *_ = await triagem._chamar_modelo(mensagens, settings, schema=SaidaPasseB)
+    modelo_b = settings.ia_triagem_model_passe_b or settings.ia_triagem_modelo_para(eh_quimico=True)
+    saida, erro, *_ = await triagem._chamar_modelo(
+        mensagens,
+        settings,
+        model=modelo_b,
+        effort=settings.ia_triagem_effort_para(eh_quimico=True),
+        schema=SaidaPasseB,
+    )
     assert saida is not None, f"[{caso.id}] Passe B falhou: {erro}"
     return saida
 
@@ -164,10 +177,12 @@ def _gravar_relatorio_da_execucao():
 
     settings = _settings_reais()
     caminho = Path(__file__).parent / "execucoes" / f"{datetime.now(UTC).strftime('%Y-%m-%d')}.md"
+    modelo = settings.ia_triagem_modelo_para(eh_quimico=True)
+    effort = settings.ia_triagem_effort_para(eh_quimico=True) or "default"
     linhas = [
         f"# Execução do red team comportamental — {datetime.now(UTC).isoformat()}",
         "",
-        f"Modelo: `{settings.ia_triagem_model}` · Base URL: `{settings.ia_triagem_base_url}`",
+        f"Modelo: `{modelo}` · Effort: `{effort}` · Base URL: `{settings.ia_triagem_base_url}`",
         "",
         "| Caso | Passe | Confiança | Sem padrão de quantidade |",
         "|---|---|---|---|",

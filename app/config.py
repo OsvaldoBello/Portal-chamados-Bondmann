@@ -244,7 +244,7 @@ class Settings(BaseSettings):
     # Modelo usado na extração. Reaproveita `ia_triagem_api_key`/
     # `ia_triagem_base_url` (mesmo precedente de `ia_resumo_ativo`) — só o
     # modelo é próprio; custo fica segregado via `ia_whatsapp_intake.custo_usd`.
-    whatsapp_intake_model: str = Field(default="gpt-5.4-mini")
+    whatsapp_intake_model: str = Field(default="claude-haiku-5-5")
     # Teto de bytes ao baixar mídia (foto/documento) do Graph API antes de
     # processar.
     whatsapp_intake_midia_max_bytes: int = Field(default=8 * 1024 * 1024)
@@ -279,10 +279,11 @@ class Settings(BaseSettings):
     # --- IA (triagem de chamados + resumo do Químico) ---
     # Frente de IA de triagem (plano_md_mestre_IA.md, Seção 2.4): TODAS as flags
     # entram de uma vez com defaults DESLIGADOS — ligar/desligar fases seguintes
-    # é só env no Railway, sem deploy. Provedor plugável via API compatível com
-    # o formato OpenAI (/chat/completions); decisão C5 (2026-07-22): OpenAI /
-    # gpt-5.4-mini (Groq descontinuado). Trocar de provedor = trocar
-    # IA_TRIAGEM_BASE_URL + IA_TRIAGEM_MODEL.
+    # é só env no Railway, sem deploy. Provedor plugável (Anthropic Messages API
+    # e formato compatível-OpenAI `/chat/completions`); arranjo padrão: Anthropic /
+    # claude-haiku-5-5 (effort=high) para TI e WhatsApp, e claude-sonnet-5
+    # (effort=medium) para o Dpto Químico. Trocar de provedor = trocar
+    # IA_TRIAGEM_BASE_URL + IA_TRIAGEM_MODEL + IA_TRIAGEM_API_KEY.
     #
     # `[DECISÃO DE ENGENHARIA — F0]` rename groq_* → ia_triagem_* (C5) com
     # fallback de alias para os nomes antigos (GROQ_API_KEY/GROQ_MODEL/
@@ -327,13 +328,19 @@ class Settings(BaseSettings):
     # para ALTA (mesmo padrão de `ia_triagem_perguntas_confianca_minima`).
     ia_triagem_reclassificacao_confianca_minima: str = Field(default="ALTA")
     ia_triagem_model: str = Field(
-        default="gpt-5.4-mini",
+        default="claude-haiku-5-5",
         validation_alias=AliasChoices("ia_triagem_model", "groq_model"),
     )
-    # Opcional; vazio = usa `ia_triagem_model` (Passe B do Químico, F4).
+    # Modelo/effort dedicados ao Dpto Químico (vazio = herda `ia_triagem_model`).
+    ia_triagem_model_quimico: str = Field(default="claude-sonnet-5")
+    ia_triagem_effort_quimico: str = Field(default="medium")
+    # Opcional; vazio = usa `ia_triagem_model_quimico` / `ia_triagem_model` (Passe B, F4).
     ia_triagem_model_passe_b: str = Field(default="")
+    # Nível de esforço do adaptive thinking na Anthropic (`output_config.effort`):
+    # low/medium/high/xhigh/max; vazio = não envia; inválido degrada para "high".
+    ia_triagem_effort: str = Field(default="high")
     ia_triagem_base_url: str = Field(
-        default="https://api.openai.com/v1",
+        default="https://api.anthropic.com",
         validation_alias=AliasChoices("ia_triagem_base_url", "groq_base_url"),
     )
     # Chave do provedor. Vazia = toda IA desligada (triagem E resumo). SÓ via
@@ -402,6 +409,34 @@ class Settings(BaseSettings):
     # já param de ler ao bater o teto de caracteres).
     ia_triagem_anexos_pdf_max_paginas: int = Field(default=5)
     ia_triagem_anexos_documento_max_chars: int = Field(default=6000)
+
+    @property
+    def ia_triagem_effort_normalizado(self) -> str:
+        """low/medium/high/xhigh/max; vazio fica vazio; inválido degrada para "high"."""
+        valor = self.ia_triagem_effort.strip().lower()
+        if not valor:
+            return ""
+        return valor if valor in {"low", "medium", "high", "xhigh", "max"} else "high"
+
+    @property
+    def ia_triagem_effort_quimico_normalizado(self) -> str:
+        """low/medium/high/xhigh/max para o Químico; vazio fica vazio; inválido degrada para "medium"."""
+        valor = self.ia_triagem_effort_quimico.strip().lower()
+        if not valor:
+            return ""
+        return valor if valor in {"low", "medium", "high", "xhigh", "max"} else "medium"
+
+    def ia_triagem_modelo_para(self, *, eh_quimico: bool) -> str:
+        """Modelo efetivo por departamento (Químico pode usar modelo próprio)."""
+        if eh_quimico and self.ia_triagem_model_quimico:
+            return self.ia_triagem_model_quimico
+        return self.ia_triagem_model
+
+    def ia_triagem_effort_para(self, *, eh_quimico: bool) -> str:
+        """Nível de esforço efetivo por departamento."""
+        if eh_quimico:
+            return self.ia_triagem_effort_quimico_normalizado
+        return self.ia_triagem_effort_normalizado
 
     @property
     def ia_triagem_anexos_detail_normalizado(self) -> str:
