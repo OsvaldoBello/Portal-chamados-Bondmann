@@ -780,6 +780,31 @@ async def criar_chamado(
         except Exception as exc:  # noqa: BLE001 — conveniência, não requisito da abertura
             log.warning("Não foi possível salvar o telefone no perfil: %s", exc)
 
+    # Anexos da abertura viram a primeira mensagem (pública) do autor e precisam
+    # estar commitados ANTES de `agendar_triagem` (corrida do BD-2026-01406:
+    # a triagem roda via `create_task` em paralelo e lê `mensagens` com outra
+    # conexão; se rodar antes do upload/commit, enxerga 0 anexos).
+    if validados:
+        try:
+            anexos = await _enviar_uploads(
+                request,
+                validados,
+                empresa_id=str(ctx.perfil["empresa_id"]),
+                chamado_id=str(novo["id"]),
+            )
+            if anexos:
+                await repo.adicionar_mensagem(
+                    ctx.user.claims,
+                    str(novo["id"]),
+                    remetente_id=ctx.user.id,
+                    conteudo="",
+                    anexos=anexos,
+                )
+                await commit_now()
+        except UploadInvalido as exc:
+            # Chamado já criado; não trava a abertura por falha pontual de Storage.
+            log.warning("Anexo da abertura falhou (chamado %s): %s", novo["id"], exc)
+
     # IA: tarefas rodadas APÓS a resposta (BackgroundTasks anexada ao redirect).
     # Não bloqueiam o redirect e nunca derrubam a abertura se a IA falhar/estiver
     # off. Usa a BackgroundTasks do Starlette (via `background=`) em vez do
@@ -868,27 +893,6 @@ async def criar_chamado(
             await agendar_notificacao_observador_adicionado(
                 tarefa_ia, chamado_para_email, observador_id, ctx.perfil.get("nome")
             )
-
-    # Anexos da abertura viram a primeira mensagem (pública) do autor.
-    if validados:
-        try:
-            anexos = await _enviar_uploads(
-                request,
-                validados,
-                empresa_id=str(ctx.perfil["empresa_id"]),
-                chamado_id=str(novo["id"]),
-            )
-            if anexos:
-                await repo.adicionar_mensagem(
-                    ctx.user.claims,
-                    str(novo["id"]),
-                    remetente_id=ctx.user.id,
-                    conteudo="",
-                    anexos=anexos,
-                )
-        except UploadInvalido as exc:
-            # Chamado já criado; não trava a abertura por falha pontual de Storage.
-            log.warning("Anexo da abertura falhou (chamado %s): %s", novo["id"], exc)
 
     return RedirectResponse(
         f"/portal/chamados/{novo['id']}",
@@ -1111,6 +1115,10 @@ async def responder_chamado(
         conteudo=conteudo,
         anexos=anexos,
     )
+    # Commita a resposta (e eventuais anexos) antes de `agendar_triagem`
+    # disparar a `create_task` de re-triagem, evitando que a task leia o banco
+    # antes do `CommitBeforeResponseRoute` concluir.
+    await commit_now()
 
     # Buscar informações do chamado para disparar notificação por email
     chamado = await repo.obter(ctx.user.claims, chamado_id)

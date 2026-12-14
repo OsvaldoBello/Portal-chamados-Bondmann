@@ -1802,6 +1802,170 @@ def test_responder_como_autor_agenda_re_triagem():
     executar.assert_called_once_with("aaa")
 
 
+def _docx_bytes(texto: str = "Especificação funcional completa") -> bytes:
+    import io
+
+    from docx import Document
+
+    buf = io.BytesIO()
+    doc = Document()
+    doc.add_paragraph(texto)
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_criar_chamado_com_anexo_faz_upload_e_commit_antes_de_agendar_triagem():
+    """Regressão BD-2026-01406: anexo da abertura precisa subir, virar mensagem
+    e ser commitado ANTES de `agendar_triagem` disparar a task em paralelo."""
+    from unittest.mock import patch
+
+    from app.ia import triagem
+    from app.routes import portal as portal_mod
+
+    repo = FakeRepo()
+    eventos: list[str] = []
+    adicionar_orig = repo.adicionar_mensagem
+
+    async def _enviar_fake(request, validados, *, empresa_id, chamado_id):
+        eventos.append("upload")
+        return [
+            {
+                "path": f"{empresa_id}/{chamado_id}/spec.docx",
+                "nome": v.nome_original,
+                "mime": v.mime,
+                "tamanho": v.tamanho,
+            }
+            for v in validados
+        ]
+
+    async def _adicionar_msg_spy(claims, chamado_id, *, remetente_id, conteudo, anexos=None):
+        eventos.append("adicionar_mensagem")
+        return await adicionar_orig(
+            claims, chamado_id, remetente_id=remetente_id, conteudo=conteudo, anexos=anexos
+        )
+
+    async def _commit_spy():
+        eventos.append("commit_now")
+
+    def _agendar_spy(chamado_id: str):
+        eventos.append("agendar_triagem")
+
+    with (
+        patch.object(portal_mod, "get_settings", return_value=_settings_triagem()),
+        patch.object(portal_mod, "_enviar_uploads", _enviar_fake),
+        patch.object(repo, "adicionar_mensagem", _adicionar_msg_spy),
+        patch.object(portal_mod, "commit_now", _commit_spy),
+        patch.object(triagem, "agendar_triagem", _agendar_spy),
+    ):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            resp = client.post(
+                "/portal/chamados",
+                data=_abertura_valida(departamento_id="d1", categoria_id="c1"),
+                files={
+                    "arquivos": (
+                        "02_Especificacao_Funcional_TI.docx",
+                        _docx_bytes(),
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert resp.status_code == 303
+    assert len(repo.mensagens_criadas) == 1
+    assert repo.mensagens_criadas[0]["anexos"][0]["nome"] == "02_Especificacao_Funcional_TI.docx"
+    # Ordem obrigatória antes do agendamento: upload -> adicionar_mensagem -> commit_now -> agendar_triagem
+    idx_upload = eventos.index("upload")
+    idx_msg = eventos.index("adicionar_mensagem")
+    idx_triagem = eventos.index("agendar_triagem")
+    assert idx_upload < idx_msg < idx_triagem
+    assert "commit_now" in eventos[idx_msg + 1 : idx_triagem]
+
+
+def test_criar_chamado_com_falha_upload_nao_bloqueia_e_agenda_triagem():
+    """Falha pontual de Storage no anexo da abertura não derruba o chamado nem
+    impede a triagem de rodar."""
+    from unittest.mock import patch
+
+    from app.routes import portal as portal_mod
+    from app.security.uploads import UploadInvalido
+
+    repo = FakeRepo()
+
+    async def _enviar_falha(request, validados, *, empresa_id, chamado_id):
+        raise UploadInvalido("Falha simulada no Storage")
+
+    with (
+        _hook_triagem(_settings_triagem()) as executar,
+        patch.object(portal_mod, "_enviar_uploads", _enviar_falha),
+    ):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            resp = client.post(
+                "/portal/chamados",
+                data=_abertura_valida(departamento_id="d1", categoria_id="c1"),
+                files={
+                    "arquivos": (
+                        "spec.docx",
+                        _docx_bytes(),
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert resp.status_code == 303
+    assert len(repo.criados) == 1
+    assert repo.mensagens_criadas == []
+    executar.assert_called_once_with("novo-id")
+
+
+def test_responder_como_autor_commita_antes_de_agendar_re_triagem():
+    """Resposta do autor via chat commita a mensagem/anexos ANTES de
+    `agendar_triagem` disparar a task de re-triagem."""
+    from unittest.mock import patch
+
+    from app.ia import triagem
+    from app.routes import portal as portal_mod
+
+    repo = FakeRepo(chamado=_chamado(status="NOVO", departamento="TI"))
+    eventos: list[str] = []
+    adicionar_orig = repo.adicionar_mensagem
+
+    async def _adicionar_msg_spy(claims, chamado_id, *, remetente_id, conteudo, anexos=None):
+        eventos.append("adicionar_mensagem")
+        return await adicionar_orig(
+            claims, chamado_id, remetente_id=remetente_id, conteudo=conteudo, anexos=anexos
+        )
+
+    async def _commit_spy():
+        eventos.append("commit_now")
+
+    def _agendar_spy(chamado_id: str):
+        eventos.append("agendar_triagem")
+
+    with (
+        patch.object(portal_mod, "get_settings", return_value=_settings_triagem()),
+        patch.object(repo, "adicionar_mensagem", _adicionar_msg_spy),
+        patch.object(portal_mod, "commit_now", _commit_spy),
+        patch.object(triagem, "agendar_triagem", _agendar_spy),
+    ):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            resp = client.post(
+                "/portal/chamados/aaa/mensagens",
+                data={"conteudo": "Segue o anexo pedido."},
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert resp.status_code == 303
+    assert eventos == ["adicionar_mensagem", "commit_now", "agendar_triagem"]
+
+
 def test_responder_em_depto_nao_habilitado_nao_agenda_re_triagem():
     repo = FakeRepo(chamado=_chamado(status="NOVO", departamento="RH"))
     with _hook_triagem(_settings_triagem(ia_triagem_departamentos="TI")) as executar:
