@@ -257,7 +257,11 @@ class FakeRepo:
         return self._chamados_copia[:limite]
 
     async def adicionar_observador(self, claims, chamado_id, perfil_id):
-        self.observadores_adicionados.append((chamado_id, perfil_id))
+        par = (chamado_id, perfil_id)
+        if par in self.observadores_adicionados:
+            return False
+        self.observadores_adicionados.append(par)
+        return True
 
     async def remover_observador(self, claims, chamado_id, perfil_id):
         self.observadores_removidos.append((chamado_id, perfil_id))
@@ -2394,4 +2398,142 @@ def test_fila_projetos_admin_categoria_desenvolvimento():
     assert "BD-2026-00989" in resp.text
     assert "BD-2026-00954" in resp.text
     assert "Previsão Estimada" in resp.text
+
+
+def test_registro_ocorrencia_adiciona_copia_automatica_sem_duplicar():
+    from unittest.mock import AsyncMock, patch
+
+    repo = _repo_quimico(
+        categoria_nome="Registro de Ocorrência",
+        operadores_por_departamento={
+            "dq": [
+                {"id": "op-quimico", "nome": "Químico 1"},
+                {"id": "ernani-id", "nome": "Ernani"},
+            ]
+        },
+    )
+    agendados = []
+
+    async def _fake_agendar(bg, chamado, obs_id, por_nome, **kw):
+        agendados.append((obs_id, kw))
+
+    with (
+        patch("app.routes.portal.resolver_observadores_ocorrencia", AsyncMock(return_value=["ernani-id", "sup-id", "ger-id", UID])),
+        patch("app.notification.agendar_notificacao_observador_adicionado", side_effect=_fake_agendar),
+        patch("app.notification.agendar_notificacao_novo_chamado", AsyncMock()),
+    ):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            resp = client.post(
+                "/portal/chamados",
+                data={**_abertura_ocorrencia(), "observadores": ["sup-id", "u9"]},
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert resp.status_code == 303
+    adicionados = [pid for _, pid in repo.observadores_adicionados]
+    assert adicionados == ["sup-id", "u9", "ernani-id", "ger-id"]
+    assert UID not in adicionados
+    # ernani-id já recebeu aviso de equipe_destino; não recebe segundo e-mail
+    assert [obs_id for obs_id, _ in agendados] == ["sup-id", "u9", "ger-id"]
+    assert agendados[0][1]["resumo_campos"][0] == ("Região", "001-COLOMBO")
+
+
+def test_outra_categoria_quimico_nao_dispara_copia_automatica():
+    from unittest.mock import AsyncMock, patch
+
+    repo = _repo_quimico(categoria_nome="Solicitação de Desenvolvimento")
+    mock_resolver = AsyncMock(return_value=["ernani-id"])
+    with patch("app.routes.portal.resolver_observadores_ocorrencia", mock_resolver):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            resp = client.post(
+                "/portal/chamados",
+                data={
+                    "departamento_id": "dq",
+                    "categoria_id": "cq",
+                    "setor": "TI",
+                    "telefone_contato": "11987654321",
+                    "campo__objetivo_desenvolvimento": "Novo produto",
+                    "campo__justificativa": "Mercado potencial",
+                    "campo__mercado_alvo": "Indústria",
+                    "campo__concorrencia": "Empresa Y",
+                    "campo__diferenciais": "Custo-benefício",
+                },
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert resp.status_code == 303
+    mock_resolver.assert_not_called()
+    assert repo.observadores_adicionados == []
+
+
+def test_detalhe_portal_observador_nao_ve_botao_remover_e_autor_nao_aparece_no_seletor():
+    class _RepoComUsuarios(FakeRepo):
+        async def usuarios_para_copia(self, claims, *, excluir_id=None):
+            return [
+                {"id": "u9", "nome": "Zeca Financeiro", "departamento": "Financeiro"},
+                {"id": "u11", "nome": "Maria Comercial", "departamento": "Comercial"},
+            ]
+
+    repo_obs = _RepoComUsuarios(chamado=_chamado(status="NOVO", departamento="TI", cliente_id="u9"))
+    repo_obs._observadores_por_chamado["aaa"] = [
+        {"perfil_id": UID, "nome": "Eu em Cópia", "departamento": "Comercial"},
+        {"perfil_id": "u10", "nome": "Outro em Cópia", "departamento": "Diretoria"},
+    ]
+    with portal_client(repo_obs) as client:
+        resp = client.get("/portal/chamados/aaa")
+    assert resp.status_code == 200
+    assert "Outro em Cópia" in resp.text
+    assert 'action="/portal/chamados/aaa/observadores"' in resp.text
+    assert "Maria Comercial" in resp.text
+    assert "/observadores/u10/remover" not in resp.text
+    # cliente_id ("u9") é o autor e não aparece nas opções de adicionar em cópia
+    assert '<option value="u9">' not in resp.text
+
+    repo_autor = FakeRepo(chamado=_chamado(status="NOVO", departamento="TI", cliente_id=UID))
+    repo_autor._observadores_por_chamado["aaa"] = [
+        {"perfil_id": "u10", "nome": "Outro em Cópia", "departamento": "Diretoria"},
+    ]
+    with portal_client(repo_autor) as client:
+        resp_autor = client.get("/portal/chamados/aaa")
+    assert resp_autor.status_code == 200
+    assert "/observadores/u10/remover" in resp_autor.text
+
+
+def test_adicionar_observador_portal_nao_duplica_email_nem_adiciona_autor():
+    from unittest.mock import AsyncMock, patch
+
+    repo = FakeRepo(chamado=_chamado(status="NOVO", departamento="TI", cliente_id="autor-1"))
+    agendar = AsyncMock()
+    with patch("app.notification.agendar_notificacao_observador_adicionado", agendar):
+        with portal_client(repo) as client:
+            token = _csrf_token(client)
+            r1 = client.post(
+                "/portal/chamados/aaa/observadores",
+                data={"perfil_id": "u9"},
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+            r2 = client.post(
+                "/portal/chamados/aaa/observadores",
+                data={"perfil_id": "u9"},
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+            r3 = client.post(
+                "/portal/chamados/aaa/observadores",
+                data={"perfil_id": "autor-1"},
+                headers={"X-CSRF-Token": token},
+                follow_redirects=False,
+            )
+
+    assert r1.status_code == 303
+    assert r2.status_code == 303
+    assert r3.status_code == 303
+    assert repo.observadores_adicionados == [("aaa", "u9")]
+    assert agendar.await_count == 1
+
 

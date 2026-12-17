@@ -299,7 +299,7 @@ class ChamadosRepo:
     async def observadores(self, claims: dict, chamado_id: str) -> list[dict[str, Any]]:
         return await self._mensagens.observadores(claims, chamado_id)
 
-    async def adicionar_observador(self, claims: dict, chamado_id: str, perfil_id: str) -> None:
+    async def adicionar_observador(self, claims: dict, chamado_id: str, perfil_id: str) -> bool:
         return await self._mensagens.adicionar_observador(claims, chamado_id, perfil_id)
 
     async def remover_observador(self, claims: dict, chamado_id: str, perfil_id: str) -> None:

@@ -3094,6 +3094,8 @@ async def _criar_chamado_da_conversa(
         claims,
         repo,
         subcategoria_nome=subcategoria.get("nome") if subcategoria else None,
+        categoria_nome=categoria.get("nome"),
+        dados_formulario=formulario_quimico.dados_formulario,
     )
 
 
@@ -3259,12 +3261,22 @@ async def _pos_criacao(
     repo: Any,
     *,
     subcategoria_nome: str | None = None,
+    categoria_nome: str | None = None,
+    dados_formulario: dict[str, Any] | None = None,
 ) -> None:
     """Mesmas integrações que a abertura pelo Portal dispara: triagem por IA
     (se o departamento estiver habilitado) e aviso por e-mail à equipe. Nunca
     derruba o chamado, que já existe."""
+    from app.domain.formularios_quimico import CAT_OCORRENCIA
     from app.ia import triagem
-    from app.notification import notificar_novo_chamado_email
+    from app.notification import (
+        notificar_novo_chamado_email,
+        notificar_observador_adicionado_email,
+    )
+    from app.services.copia_ocorrencia import (
+        montar_resumo_ocorrencia,
+        resolver_observadores_ocorrencia,
+    )
 
     settings = get_settings()
     try:
@@ -3275,6 +3287,7 @@ async def _pos_criacao(
     except Exception as exc:  # noqa: BLE001
         log.warning("[WA INTAKE] Falha ao agendar triagem: %s", exc)
 
+    destinatarios: list[str] = []
     try:
         equipe = await repo.operadores(
             claims, departamento_id=str(departamento["id"]), excluir_id=perfil["id"]
@@ -3292,6 +3305,26 @@ async def _pos_criacao(
             )
     except Exception as exc:  # noqa: BLE001 — e-mail nunca derruba o intake
         log.warning("[WA INTAKE] Falha ao notificar equipe: %s", exc)
+
+    if (departamento.get("nome") or "").strip().lower() == "dpto químico" and categoria_nome == CAT_OCORRENCIA:
+        try:
+            observadores_auto = await resolver_observadores_ocorrencia(
+                str(perfil["id"]), dados_formulario
+            )
+            resumo_ocorrencia = montar_resumo_ocorrencia(dados_formulario)
+            destinatarios_set = set(destinatarios)
+            chamado_para_email = {"id": chamado_id, "codigo": codigo, "titulo": titulo}
+            for obs_id in observadores_auto:
+                inserido = await repo.adicionar_observador(claims, chamado_id, obs_id)
+                if inserido is not False and obs_id not in destinatarios_set:
+                    await notificar_observador_adicionado_email(
+                        chamado_para_email,
+                        obs_id,
+                        perfil.get("nome"),
+                        resumo_campos=resumo_ocorrencia or None,
+                    )
+        except Exception as exc:  # noqa: BLE001 — cópia automática nunca derruba o intake
+            log.warning("[WA INTAKE] Falha ao adicionar cópia automática: %s", exc)
 
 
 async def _finalizar(

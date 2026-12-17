@@ -110,6 +110,11 @@ class Settings(BaseSettings):
         default="ti@bondmann.com.br,rh@bondmann.com.br,admin.rh@bondmann.com.br,"
         "admin.compras@bondmann.com.br,admin.quimico@bondmann.com.br,admin.marketing@bondmann.com.br"
     )
+    # E-mails fixos incluídos em cópia na abertura de chamados "Registro de Ocorrência"
+    # (Direção + Gerência Comercial Interna).
+    ocorrencia_copia_fixos_emails: str = Field(
+        default="ernani@bondmann.com.br,william@bondmann.com.br,patricia.alves@bondmann.com.br"
+    )
 
     # --- WhatsApp Cloud API (Meta) ---
     # Token arbitrário definido por nós e colado no painel da Meta ("Verificar
@@ -522,6 +527,18 @@ class Settings(BaseSettings):
             for e in self.notificacao_novo_chamado_grupos_excluidos.split(",")
             if e.strip()
         }
+
+    @property
+    def ocorrencia_copia_fixos_emails_list(self) -> list[str]:
+        """E-mails fixos incluídos em cópia em todo Registro de Ocorrência (CSV → lista lowercase sem duplicatas)."""
+        vistos: set[str] = set()
+        out: list[str] = []
+        for item in self.ocorrencia_copia_fixos_emails.split(","):
+            email = item.strip().lower()
+            if email and email not in vistos:
+                vistos.add(email)
+                out.append(email)
+        return out
 
     @property
     def is_production(self) -> bool:

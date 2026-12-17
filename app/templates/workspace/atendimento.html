@@ -93,17 +93,50 @@
       {% if chamado.status != 'RESOLVIDO' %}
       <div class="mt-5">{{ sla_barra(chamado) }}</div>
       {% endif %}
-      {% if observadores %}
+      {% if observadores or pode_adicionar_observador %}
       <div class="mt-4 pt-4 border-t border-line/60">
-        <span class="text-[11px] font-semibold uppercase tracking-wide text-muted">Em cópia</span>
-        <div class="flex flex-wrap gap-1.5 mt-1.5">
-          {% for o in observadores %}
-          <span class="inline-flex items-center rounded-full bg-navy-100 px-2.5 py-0.5 text-xs font-semibold text-navy">
-            {{ o.nome }}{% if o.departamento %} <span class="text-navy/60 font-normal">· {{ o.departamento }}</span>{% endif %}
-          </span>
-          {% endfor %}
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wide text-muted">Em cópia</span>
+          <a href="/portal/chamados/{{ chamado.id }}" class="text-xs text-navy hover:underline">Abrir no Portal →</a>
         </div>
-        <a href="/portal/chamados/{{ chamado.id }}" class="text-xs text-navy hover:underline mt-1.5 inline-block">Gerenciar em cópia →</a>
+        {% if observadores %}
+        <ul class="flex flex-wrap gap-1.5 mt-2">
+          {% for o in observadores %}
+          <li class="inline-flex items-center gap-1 rounded-full bg-navy-100 {{ 'pl-2.5 pr-1.5' if pode_remover_observador else 'px-2.5' }} py-0.5 text-xs font-semibold text-navy">
+            {{ o.nome }}{% if o.departamento %} <span class="text-navy/60 font-normal">· {{ o.departamento }}</span>{% endif %}
+            {% if pode_remover_observador %}
+            <form method="post" action="/workspace/chamados/{{ chamado.id }}/observadores/{{ o.perfil_id }}/remover{% if origem %}?origem={{ origem }}{% endif %}" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="w-4 h-4 grid place-items-center rounded-full hover:bg-navy-200" title="Remover" aria-label="Remover">&times;</button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs text-muted mt-1.5">Ninguém em cópia neste chamado.</p>
+        {% endif %}
+        {% if pode_adicionar_observador and usuarios_copia %}
+        <form method="post" action="/workspace/chamados/{{ chamado.id }}/observadores{% if origem %}?origem={{ origem }}{% endif %}"
+              class="flex flex-wrap items-end gap-2 mt-3"
+              data-pessoas-picker data-pessoas-submit="#btn-add-observador-ws">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="flex flex-col gap-1 relative">
+            <span class="text-[10px] font-semibold uppercase tracking-wide text-muted">Adicionar em cópia</span>
+            <input type="text" data-pessoas-input autocomplete="off" placeholder="Digite o nome…"
+                   class="px-3 py-1.5 rounded-lg ring-1 ring-line bg-white text-xs outline-none focus:ring-2 focus:ring-navy-500 min-w-[220px]">
+            <ul data-pessoas-lista
+                class="hidden absolute left-0 top-full z-20 mt-1 w-full max-h-56 overflow-y-auto rounded-lg bg-white ring-1 ring-line shadow-card text-xs"></ul>
+            <select name="perfil_id" data-pessoas-select class="hidden">
+              {% for u in usuarios_copia %}
+              <option value="{{ u.id }}">{{ u.nome }}{% if u.departamento %} — {{ u.departamento }}{% endif %}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit" id="btn-add-observador-ws" disabled
+                  class="px-3.5 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold hover:bg-navy-800 disabled:opacity-40 disabled:cursor-not-allowed">Adicionar</button>
+        </form>
+        {% endif %}
       </div>
       {% endif %}
 
@@ -689,6 +722,7 @@
 
 {% block scripts %}
 <script src="{{ static_url('/static/js/workspace.js') }}"></script>
+<script src="{{ static_url('/static/js/pessoas_picker.js') }}"></script>
 {% if supabase_url and anon_key and access_token %}
 {# chat.js liga o Realtime da conversa; supabase-js já é carregado pelo workspace_base. #}
 <script src="{{ static_url('/static/js/chat.js') }}"></script>

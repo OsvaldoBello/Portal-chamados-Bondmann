@@ -63,6 +63,8 @@ class FakeRepo:
         self._chamado_extra = dict(chamado_extra or {})
         self.operadores_dep = "__nao_chamado__"  # captura o filtro de departamento
         self.operadores_excluir = "__nao_chamado__"  # captura o excluir_id
+        self.observadores_adicionados: list[tuple[str, str]] = []
+        self.observadores_removidos: list[tuple[str, str]] = []
 
     async def perfil(self, claims):
         return {"id": OP, "nome": "Op TI", "role": "OPERADOR", "empresa_id": "e1",
@@ -135,6 +137,23 @@ class FakeRepo:
 
     async def observadores(self, claims, cid):
         return self._observadores
+
+    async def usuarios_para_copia(self, claims, *, excluir_id=None):
+        return [
+            {"id": "u9", "nome": "Zeca Financeiro", "departamento": "Financeiro"},
+            {"id": "u10", "nome": "Maria Comercial", "departamento": "Comercial"},
+            {"id": self._cliente_id, "nome": "Autor Chamado", "departamento": "Comercial"},
+        ]
+
+    async def adicionar_observador(self, claims, cid, perfil_id):
+        par = (cid, perfil_id)
+        if par in self.observadores_adicionados:
+            return False
+        self.observadores_adicionados.append(par)
+        return True
+
+    async def remover_observador(self, claims, cid, perfil_id):
+        self.observadores_removidos.append((cid, perfil_id))
 
     async def operadores(self, claims, *, departamento_id=None, excluir_id=None):
         self.operadores_dep = departamento_id
@@ -983,9 +1002,9 @@ def test_sem_avatar_nao_quebra_a_fila():
 
 
 # --------------------------------------------------------------------------
-# Fase 8 (2026-07-09): observadores ("em cópia") — só leitura no Workspace.
+# Fase 8 / 0100: observadores ("em cópia") — gestão direta no Workspace.
 # --------------------------------------------------------------------------
-def test_atendimento_mostra_observadores_em_copia():
+def test_atendimento_mostra_observadores_em_copia_e_gerenciamento():
     repo = FakeRepo(observadores=[{"perfil_id": "u9", "nome": "Zeca Financeiro", "departamento": "Financeiro"}])
     with ws_client(repo) as c:
         r = c.get("/workspace/chamados/c1")
@@ -993,12 +1012,71 @@ def test_atendimento_mostra_observadores_em_copia():
     assert "Em cópia" in r.text
     assert "Zeca Financeiro" in r.text
     assert 'href="/portal/chamados/c1"' in r.text
+    assert 'action="/workspace/chamados/c1/observadores"' in r.text
+    assert 'action="/workspace/chamados/c1/observadores/u9/remover"' in r.text
+    assert "pessoas_picker.js" in r.text
+    assert '<option value="aaa">' not in r.text
 
 
-def test_atendimento_sem_observadores_nao_mostra_secao():
+def test_atendimento_sem_observadores_mostra_secao_para_staff_do_setor():
     with ws_client(FakeRepo(observadores=[])) as c:
         r = c.get("/workspace/chamados/c1")
+    assert r.status_code == 200
+    assert "Em cópia" in r.text
+    assert "Ninguém em cópia neste chamado." in r.text
+    assert 'action="/workspace/chamados/c1/observadores"' in r.text
+
+
+def test_atendimento_outro_setor_sem_observadores_nao_mostra_secao():
+    repo = FakeRepo(observadores=[], perfil_departamento_id="d2", departamento="RH")
+    with ws_client(repo) as c:
+        r = c.get("/workspace/chamados/c1")
+    assert r.status_code == 200
     assert "Em cópia" not in r.text
+
+
+def test_workspace_adicionar_e_remover_observador():
+    from unittest.mock import AsyncMock, patch
+
+    repo = FakeRepo()
+    agendar = AsyncMock()
+    with patch("app.notification.agendar_notificacao_observador_adicionado", agendar):
+        with ws_client(repo) as c:
+            c.get("/workspace/chamados/c1")
+            csrf = c.cookies.get("csrf_token")
+            r_add = c.post(
+                "/workspace/chamados/c1/observadores?origem=kanban",
+                data={"perfil_id": "u10"},
+                headers={"X-CSRF-Token": csrf},
+                follow_redirects=False,
+            )
+            r_dup = c.post(
+                "/workspace/chamados/c1/observadores?origem=kanban",
+                data={"perfil_id": "u10"},
+                headers={"X-CSRF-Token": csrf},
+                follow_redirects=False,
+            )
+            r_autor = c.post(
+                "/workspace/chamados/c1/observadores",
+                data={"perfil_id": "aaa"},
+                headers={"X-CSRF-Token": csrf},
+                follow_redirects=False,
+            )
+            r_rem = c.post(
+                "/workspace/chamados/c1/observadores/u10/remover?origem=kanban",
+                headers={"X-CSRF-Token": csrf},
+                follow_redirects=False,
+            )
+
+    assert r_add.status_code == 303
+    assert r_add.headers["location"] == "/workspace/chamados/c1?origem=kanban"
+    assert r_dup.status_code == 303
+    assert r_autor.status_code == 303
+    assert r_rem.status_code == 303
+    assert r_rem.headers["location"] == "/workspace/chamados/c1?origem=kanban"
+    assert repo.observadores_adicionados == [("c1", "u10")]
+    assert repo.observadores_removidos == [("c1", "u10")]
+    assert agendar.await_count == 1
 
 
 # --------------------------------------------------------------------------

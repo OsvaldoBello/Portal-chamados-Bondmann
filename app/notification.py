@@ -5,6 +5,7 @@ import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from html import escape
 
 import httpx
 from fastapi import BackgroundTasks
@@ -133,18 +134,65 @@ def enviar_email_smtp(
         return False
 
 
+def _bloco_anexos_texto(nomes_anexos: list[str] | None) -> str:
+    limpos = [str(n).strip() for n in (nomes_anexos or []) if str(n).strip()]
+    if not limpos:
+        return ""
+    return f"Anexos enviados: {', '.join(limpos)} (disponíveis para download no chamado)\n\n"
+
+
+def _bloco_anexos_html(nomes_anexos: list[str] | None) -> str:
+    limpos = [str(n).strip() for n in (nomes_anexos or []) if str(n).strip()]
+    if not limpos:
+        return ""
+    itens = "".join(f"<li style=\"margin:2px 0;\">{escape(n)}</li>" for n in limpos)
+    return (
+        "<div style=\"background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;"
+        "padding:12px 16px;margin-bottom:24px;font-size:13px;color:#334155;\">"
+        "<strong style=\"color:#0f172a;\">Anexos disponíveis no chamado:</strong>"
+        f"<ul style=\"margin:6px 0 0 18px;padding:0;\">{itens}</ul>"
+        "</div>"
+    )
+
+
+def _bloco_resumo_texto(resumo_campos: list[tuple[str, str]] | None) -> str:
+    limpos = [(str(k).strip(), str(v).strip()) for k, v in (resumo_campos or []) if str(k).strip() and str(v).strip()]
+    if not limpos:
+        return ""
+    linhas = "\n".join(f"- {k}: {v}" for k, v in limpos)
+    return f"Resumo da ocorrência:\n{linhas}\n\n"
+
+
+def _bloco_resumo_html(resumo_campos: list[tuple[str, str]] | None) -> str:
+    limpos = [(str(k).strip(), str(v).strip()) for k, v in (resumo_campos or []) if str(k).strip() and str(v).strip()]
+    if not limpos:
+        return ""
+    linhas = "".join(
+        "<div style=\"margin-bottom:8px;\">"
+        f"<div style=\"font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;\">{escape(k)}</div>"
+        f"<div style=\"font-size:14px;color:#0f172a;white-space:pre-line;\">{escape(v)}</div>"
+        "</div>"
+        for k, v in limpos
+    )
+    return (
+        "<div style=\"background-color:#f1f5f9;border-left:4px solid #1d9e75;border-radius:4px;"
+        f"padding:16px;margin-bottom:24px;\">{linhas}</div>"
+    )
+
+
 async def notificar_nova_mensagem_email(
-    chamado: dict, remetente_id: str, conteudo: str, observadores: list[str] | None = None
+    chamado: dict,
+    remetente_id: str,
+    conteudo: str,
+    observadores: list[str] | None = None,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
     """Identifica o destinatário (cliente ou operador) e envia uma notificação por e-mail
     com layout HTML organizado e cabeçalho Reply-To para processamento inbound.
 
     ``observadores`` (Fase 8 — "em cópia"): perfil_ids de quem acompanha o
-    chamado sem poder responder por ele. Eles também recebem um aviso por
-    e-mail (até aqui só o sino/Realtime avisava, e só pra quem já estivesse
-    com a tela do Workspace/Portal aberta) — sempre link de leitura (rota do
-    Portal, que qualquer perfil com RLS de observador consegue abrir) e sem
-    Reply-To: quem está em cópia não responde pelo chamado, nem por e-mail.
+    chamado. Eles também recebem um aviso por e-mail com link para o Portal
+    (sem Reply-To).
     """
     cliente_id = str(chamado.get("cliente_id"))
     operador_id = str(chamado.get("operador_id")) if chamado.get("operador_id") else None
@@ -169,17 +217,27 @@ async def notificar_nova_mensagem_email(
         return
 
     for dest_id in destinatarios_principais:
-        await _notificar_destinatario_mensagem(client, chamado, dest_id, operador_id, conteudo)
+        await _notificar_destinatario_mensagem(
+            client, chamado, dest_id, operador_id, conteudo, nomes_anexos=nomes_anexos
+        )
 
     ja_notificados = {str(remetente_id), *destinatarios_principais}
     for observador_id in {str(o) for o in (observadores or []) if o}:
         if observador_id in ja_notificados:
             continue
-        await _notificar_observador_mensagem(client, chamado, observador_id, conteudo)
+        await _notificar_observador_mensagem(
+            client, chamado, observador_id, conteudo, nomes_anexos=nomes_anexos
+        )
 
 
 async def _notificar_destinatario_mensagem(
-    client, chamado: dict, destinatario_id: str, operador_id: str | None, conteudo: str
+    client,
+    chamado: dict,
+    destinatario_id: str,
+    operador_id: str | None,
+    conteudo: str,
+    *,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
     try:
         res = await client.auth.admin.get_user_by_id(destinatario_id)
@@ -207,11 +265,15 @@ async def _notificar_destinatario_mensagem(
 
     assunto = f"[Portal Bondmann] Nova mensagem no chamado {codigo}"
 
+    anexos_texto = _bloco_anexos_texto(nomes_anexos)
+    anexos_html = _bloco_anexos_html(nomes_anexos)
+
     # Versão em texto puro (fallback)
     corpo_texto = (
         f"Olá,\n\n"
         f"Você recebeu uma nova mensagem no chat do chamado {codigo} ({titulo}):\n\n"
         f'"{conteudo}"\n\n'
+        f"{anexos_texto}"
         f"Para visualizar e responder, acesse: {url}\n\n"
         f"Atenciosamente,\n"
         f"Portal de Chamados Bondmann Química\n"
@@ -328,9 +390,9 @@ async def _notificar_destinatario_mensagem(
         <p style="margin-top:0; font-size:14px; color: #475569;">Você recebeu uma nova mensagem no chat do atendimento:</p>
         
         <div class="message-box">
-          "{conteudo}"
+          "{escape(conteudo)}"
         </div>
-        
+        {anexos_html}
         <div class="btn-container">
           <a href="{url}" class="btn">Visualizar e Responder</a>
         </div>
@@ -364,13 +426,18 @@ async def _notificar_destinatario_mensagem(
 
 
 async def _notificar_observador_mensagem(
-    client, chamado: dict, observador_id: str, conteudo: str
+    client,
+    chamado: dict,
+    observador_id: str,
+    conteudo: str,
+    *,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
-    """Avisa quem está "em cópia" (Fase 8) de uma nova mensagem pública no
+    """Avisa quem está "em cópia" (Fase 8 / 0097) de uma nova mensagem pública no
     chamado. Link sempre pela rota do Portal — a RLS de observador dá
     visibilidade ali independente do departamento/role de quem está em cópia
     (diferente do Workspace, restrito ao staff do próprio setor). Sem
-    Reply-To: em cópia é só leitura, nunca responde pelo chamado."""
+    Reply-To."""
     try:
         res = await client.auth.admin.get_user_by_id(observador_id)
         u = getattr(res, "user", res)
@@ -388,6 +455,8 @@ async def _notificar_observador_mensagem(
     chamado_id = chamado.get("id")
     site_url = settings.site_url.rstrip("/")
     url = f"{site_url}/portal/chamados/{chamado_id}"
+    anexos_texto = _bloco_anexos_texto(nomes_anexos)
+    anexos_html = _bloco_anexos_html(nomes_anexos)
 
     assunto = f"[Portal Bondmann] Nova mensagem no chamado {codigo} (você está em cópia)"
 
@@ -395,7 +464,8 @@ async def _notificar_observador_mensagem(
         f"Olá,\n\n"
         f"Você está em cópia no chamado {codigo} ({titulo}) e há uma nova mensagem:\n\n"
         f'"{conteudo}"\n\n'
-        f"Para acompanhar, acesse: {url}\n\n"
+        f"{anexos_texto}"
+        f"Para acompanhar e responder pelo Portal, acesse: {url}\n\n"
         f"Atenciosamente,\n"
         f"Portal de Chamados Bondmann Química\n"
     )
@@ -482,15 +552,15 @@ async def _notificar_observador_mensagem(
       </div>
       <div class="content">
         <div class="cc-tag">EM CÓPIA</div>
-        <h2 class="title" style="margin-top: 0; margin-bottom: 8px;">Nova mensagem no chamado {codigo}</h2>
-        <div class="subtitle">Assunto: <strong>{titulo}</strong></div>
+        <h2 class="title" style="margin-top: 0; margin-bottom: 8px;">Nova mensagem no chamado {escape(str(codigo))}</h2>
+        <div class="subtitle">Assunto: <strong>{escape(str(titulo))}</strong></div>
 
         <p style="margin-top:0; font-size:14px; color: #475569;">Você está em cópia neste chamado e recebeu uma nova mensagem:</p>
 
         <div class="message-box">
-          "{conteudo}"
+          "{escape(conteudo)}"
         </div>
-
+        {anexos_html}
         <div class="btn-container">
           <a href="{url}" class="btn">Acompanhar chamado</a>
         </div>
@@ -511,14 +581,16 @@ async def _notificar_observador_mensagem(
 
 
 async def notificar_observador_adicionado_email(
-    chamado: dict, observador_id: str, adicionado_por_nome: str | None = None
+    chamado: dict,
+    observador_id: str,
+    adicionado_por_nome: str | None = None,
+    *,
+    resumo_campos: list[tuple[str, str]] | None = None,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
-    """Avisa quem acabou de ser colocado "em cópia" (Fase 8) num chamado —
-    gap identificado no plano mestre (linha 1052): até aqui a pessoa só
-    descobria que foi adicionada ao abrir o Portal (RLS/Realtime), sem
-    nenhum e-mail. Mesmo layout de :func:`_notificar_observador_mensagem`,
-    trocando o evento; sem Reply-To (em cópia é só leitura, nunca responde
-    pelo chamado)."""
+    """Avisa quem acabou de ser colocado "em cópia" num chamado.
+    Opcionalmente inclui um resumo estruturado (ex.: Registro de Ocorrência)
+    e a lista de anexos disponíveis no Portal."""
     client = await ensure_admin_client()
     if not client:
         log.warning(
@@ -544,14 +616,20 @@ async def notificar_observador_adicionado_email(
     site_url = settings.site_url.rstrip("/")
     url = f"{site_url}/portal/chamados/{chamado_id}"
     quem = f" por {adicionado_por_nome}" if adicionado_por_nome else ""
+    resumo_texto = _bloco_resumo_texto(resumo_campos)
+    resumo_html = _bloco_resumo_html(resumo_campos)
+    anexos_texto = _bloco_anexos_texto(nomes_anexos)
+    anexos_html = _bloco_anexos_html(nomes_anexos)
 
     assunto = f"[Portal Bondmann] Você foi colocado em cópia no chamado {codigo}"
 
     corpo_texto = (
         f"Olá,\n\n"
         f"Você foi colocado em cópia{quem} no chamado {codigo} ({titulo}).\n\n"
-        f"A partir de agora você poderá acompanhar as mensagens públicas deste "
-        f"chamado e receberá um aviso por e-mail a cada nova mensagem.\n\n"
+        f"{resumo_texto}"
+        f"{anexos_texto}"
+        f"A partir de agora você poderá acompanhar as mensagens públicas, documentos "
+        f"anexados e participar pelo Portal, recebendo aviso por e-mail a cada nova atualização.\n\n"
         f"Para acompanhar, acesse: {url}\n\n"
         f"Atenciosamente,\n"
         f"Portal de Chamados Bondmann Química\n"
@@ -630,10 +708,11 @@ async def notificar_observador_adicionado_email(
       <div class="content">
         <div class="cc-tag">EM CÓPIA</div>
         <h2 class="title" style="margin-top: 0; margin-bottom: 8px;">Você foi colocado em cópia</h2>
-        <div class="subtitle">Chamado {codigo}: <strong>{titulo}</strong></div>
+        <div class="subtitle">Chamado {escape(str(codigo))}: <strong>{escape(str(titulo))}</strong></div>
 
-        <p style="margin-top:0; font-size:14px; color: #475569;">Você foi adicionado{quem} como observador deste chamado e passará a receber um aviso a cada nova mensagem pública.</p>
-
+        <p style="margin-top:0; font-size:14px; color: #475569;">Você foi adicionado{escape(quem)} em cópia neste chamado e passará a acompanhar as mensagens públicas, documentos anexados e participar pelo Portal, recebendo aviso por e-mail a cada nova atualização.</p>
+        {resumo_html}
+        {anexos_html}
         <div class="btn-container">
           <a href="{url}" class="btn">Acompanhar chamado</a>
         </div>
@@ -658,12 +737,20 @@ async def agendar_notificacao_observador_adicionado(
     chamado: dict,
     observador_id: str,
     adicionado_por_nome: str | None = None,
+    *,
+    resumo_campos: list[tuple[str, str]] | None = None,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
     """Agenda (via BackgroundTasks) o aviso de "você foi colocado em cópia" —
     mesmo padrão de :func:`agendar_notificacao_email`."""
     log.info("[NOTIFICATION] Queueing background task for observer-added email notification")
     background_tasks.add_task(
-        notificar_observador_adicionado_email, chamado, observador_id, adicionado_por_nome
+        notificar_observador_adicionado_email,
+        chamado,
+        observador_id,
+        adicionado_por_nome,
+        resumo_campos=resumo_campos,
+        nomes_anexos=nomes_anexos,
     )
 
 
@@ -892,6 +979,7 @@ async def agendar_notificacao_email(
     remetente_id: str,
     conteudo: str,
     observadores: list[str] | None = None,
+    nomes_anexos: list[str] | None = None,
 ) -> None:
     """Dispara a notificação de e-mail de forma assíncrona via BackgroundTasks.
 
@@ -901,7 +989,12 @@ async def agendar_notificacao_email(
     efêmera derrubada logo após responder, o que perdia o envio)."""
     log.info("[NOTIFICATION] Queueing background task for email notification")
     background_tasks.add_task(
-        notificar_nova_mensagem_email, chamado, remetente_id, conteudo, observadores
+        notificar_nova_mensagem_email,
+        chamado,
+        remetente_id,
+        conteudo,
+        observadores,
+        nomes_anexos,
     )
 
 

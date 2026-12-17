@@ -40,6 +40,7 @@ from app.config import get_settings
 from app.db import commit_now, rls_request_scope
 from app.domain import automacao as dom_automacao
 from app.domain.formularios_dinamicos import layout_para, rotular_chamado
+from app.domain.formularios_quimico import CAT_OCORRENCIA
 from app.domain.formularios_rh import formulario_da_subcategoria
 from app.domain.periodo import periodo_invertido
 from app.domain.projetos import calcular_estimativa_novo_projeto, ordenar_chamados_sla_prioridade
@@ -59,6 +60,7 @@ from app.routes.transacao import CommitBeforeResponseRoute
 from app.security.csrf import get_csrf
 from app.security.uploads import UploadInvalido
 from app.services import automacao as automacao_svc
+from app.services.copia_ocorrencia import montar_resumo_ocorrencia, resolver_observadores_ocorrencia
 from app.services.ia_resumo import gerar_e_salvar_resumo
 from app.services.portal import PortalService
 from app.services.sap_regiao import obter_regiao_do_autor
@@ -784,6 +786,7 @@ async def criar_chamado(
     # estar commitados ANTES de `agendar_triagem` (corrida do BD-2026-01406:
     # a triagem roda via `create_task` em paralelo e lê `mensagens` com outra
     # conexão; se rodar antes do upload/commit, enxerga 0 anexos).
+    anexos_abertura_nomes: list[str] = []
     if validados:
         try:
             anexos = await _enviar_uploads(
@@ -793,6 +796,7 @@ async def criar_chamado(
                 chamado_id=str(novo["id"]),
             )
             if anexos:
+                anexos_abertura_nomes = [str(a["nome"]) for a in anexos if a.get("nome")]
                 await repo.adicionar_mensagem(
                     ctx.user.claims,
                     str(novo["id"]),
@@ -867,6 +871,7 @@ async def criar_chamado(
     equipe_destino = await repo.operadores(
         ctx.user.claims, departamento_id=departamento_id, excluir_id=ctx.user.id
     )
+    equipe_destino_ids = {str(o["id"]) for o in equipe_destino}
     if equipe_destino:
         from app.notification import agendar_notificacao_novo_chamado
 
@@ -881,18 +886,38 @@ async def criar_chamado(
             [str(o["id"]) for o in equipe_destino],
         )
 
-    # "Em cópia" (Fase 8): observadores escolhidos já na abertura — multi-setorial,
-    # qualquer pessoa da organização (não só do departamento de destino).
-    observadores_abertura = {v.strip() for v in form_data.getlist("observadores") if v.strip()}
+    # "Em cópia" (Fase 8): observadores escolhidos já na abertura + cópia
+    # automática de Direção/Comercial quando o chamado é Registro de Ocorrência.
+    observadores_manuais = [v.strip() for v in form_data.getlist("observadores") if v.strip()]
+    observadores_auto: list[str] = []
+    resumo_ocorrencia: list[tuple[str, str]] = []
+    if eh_quimico and nome_categoria_val == CAT_OCORRENCIA:
+        observadores_auto = await resolver_observadores_ocorrencia(ctx.user.id, dados_formulario_val)
+        resumo_ocorrencia = montar_resumo_ocorrencia(dados_formulario_val)
+
+    observadores_abertura: list[str] = []
+    vistos_obs: set[str] = set()
+    for obs_id in [*observadores_manuais, *observadores_auto]:
+        if not obs_id or obs_id == str(ctx.user.id) or obs_id in vistos_obs:
+            continue
+        vistos_obs.add(obs_id)
+        observadores_abertura.append(obs_id)
+
     if observadores_abertura:
         from app.notification import agendar_notificacao_observador_adicionado
 
         chamado_para_email = {"id": str(novo["id"]), "codigo": novo["codigo"], "titulo": titulo}
         for observador_id in observadores_abertura:
-            await repo.adicionar_observador(ctx.user.claims, str(novo["id"]), observador_id)
-            await agendar_notificacao_observador_adicionado(
-                tarefa_ia, chamado_para_email, observador_id, ctx.perfil.get("nome")
-            )
+            inserido = await repo.adicionar_observador(ctx.user.claims, str(novo["id"]), observador_id)
+            if inserido is not False and observador_id not in equipe_destino_ids:
+                await agendar_notificacao_observador_adicionado(
+                    tarefa_ia,
+                    chamado_para_email,
+                    observador_id,
+                    ctx.perfil.get("nome"),
+                    resumo_campos=resumo_ocorrencia or None,
+                    nomes_anexos=anexos_abertura_nomes or None,
+                )
 
     return RedirectResponse(
         f"/portal/chamados/{novo['id']}",
@@ -923,11 +948,21 @@ async def detalhe_chamado(
     # (RLS já restringe: só quem enxerga o chamado consegue ver/editar a lista).
     observadores = await repo.observadores(ctx.user.claims, chamado_id)
     ja_observadores = {str(o["perfil_id"]) for o in observadores}
+    autor_chamado_id = str(chamado.get("cliente_id") or "")
     usuarios_copia = [
         u
         for u in await repo.usuarios_para_copia(ctx.user.claims, excluir_id=ctx.user.id)
-        if str(u["id"]) not in ja_observadores
+        if str(u["id"]) not in ja_observadores and str(u["id"]) != autor_chamado_id
     ]
+    is_admin_global = ctx.perfil.get("role") == "ADMIN" and not ctx.perfil.get("departamento_id")
+    eh_staff_destino = (
+        ctx.perfil.get("role") in ("OPERADOR", "ADMIN")
+        and bool(ctx.perfil.get("departamento_id"))
+        and str(ctx.perfil.get("departamento_id")) == str(chamado.get("departamento_id") or "")
+    )
+    pode_remover_observador = (
+        autor_chamado_id == str(ctx.user.id) or eh_staff_destino or is_admin_global
+    )
     # Formulário obrigatório do RH (2026-08-10): avisa o autor que falta anexar
     # o FB da subcategoria — None quando não exige nada, ou já foi anexado.
     formulario_pendente = (
@@ -960,6 +995,7 @@ async def detalhe_chamado(
             "avaliar_pendente": bool(avaliar_pendente),
             "observadores": observadores,
             "usuarios_copia": usuarios_copia,
+            "pode_remover_observador": pode_remover_observador,
             # Config do Realtime no browser (Seção 6.1): anon key + JWT do usuário.
             "supabase_url": settings.supabase_url or None,
             "anon_key": settings.supabase_anon_key or None,
@@ -1011,14 +1047,15 @@ async def adicionar_observador(
 ):
     perfil_id = perfil_id.strip()
     if perfil_id:
-        await repo.adicionar_observador(ctx.user.claims, chamado_id, perfil_id)
         chamado = await repo.obter(ctx.user.claims, chamado_id)
-        if chamado:
-            from app.notification import agendar_notificacao_observador_adicionado
+        if chamado and perfil_id != str(chamado.get("cliente_id") or ""):
+            inserido = await repo.adicionar_observador(ctx.user.claims, chamado_id, perfil_id)
+            if inserido is not False:
+                from app.notification import agendar_notificacao_observador_adicionado
 
-            await agendar_notificacao_observador_adicionado(
-                background_tasks, chamado, perfil_id, ctx.perfil.get("nome")
-            )
+                await agendar_notificacao_observador_adicionado(
+                    background_tasks, chamado, perfil_id, ctx.perfil.get("nome")
+                )
     return RedirectResponse(f"/portal/chamados/{chamado_id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -1132,6 +1169,7 @@ async def responder_chamado(
             ctx.user.id,
             conteudo or "[Arquivo anexo]",
             observadores=[str(o["perfil_id"]) for o in observadores],
+            nomes_anexos=[str(a["nome"]) for a in anexos if a.get("nome")] or None,
         )
         # Re-triagem por IA (F2): resposta do AUTOR num depto habilitado reagenda
         # a triagem (disparo imediato) — o motor decide se há mesmo rodada nova

@@ -421,6 +421,7 @@ async def inbound_email(
         sender_id,
         cleaned_content or "[Imagem anexada]",
         observadores=[str(r["perfil_id"]) for r in observadores_rows],
+        nomes_anexos=[str(a["nome"]) for a in anexos if a.get("nome")] or None,
     )
 
     # 7. Re-triagem por IA (F2): resposta do AUTOR por e-mail num depto habilitado

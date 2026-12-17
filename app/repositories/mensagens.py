@@ -270,20 +270,22 @@ class MensagensRepo:
 
     async def adicionar_observador(
         self, claims: dict, chamado_id: str, perfil_id: str
-    ) -> None:
-        """Adiciona um observador (RLS restringe a quem já enxerga o chamado).
-        Idempotente: reenviar o mesmo par não duplica nem falha."""
+    ) -> bool:
+        """Adiciona um observador (RLS restringe aos participantes permitidos).
+        Idempotente: retorna True apenas quando realmente inseriu uma linha nova."""
         async with rls_connection(claims) as conn:
-            await conn.execute(
+            inserido = await conn.fetchval(
                 """
                 INSERT INTO chamados_observadores (chamado_id, perfil_id, criado_por)
                 VALUES ($1::uuid, $2::uuid, $3::uuid)
                 ON CONFLICT (chamado_id, perfil_id) DO NOTHING
+                RETURNING 1
                 """,
                 chamado_id,
                 perfil_id,
                 claims["sub"],
             )
+            return inserido is not None
 
     async def remover_observador(
         self, claims: dict, chamado_id: str, perfil_id: str

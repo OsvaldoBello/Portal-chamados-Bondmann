@@ -479,16 +479,26 @@ async def _carregar_atendimento(request, chamado_id, ctx, repo, *, origem: str =
     await repo.marcar_notificacao_vista(ctx.user.claims, chamado_id)
     mensagens = await repo.mensagens(ctx.user.claims, chamado_id)
     await assinar_anexos(request, mensagens)
-    # "Em cópia" (Fase 8) — só leitura aqui; gerenciar (adicionar/remover) é no
-    # Portal (/portal/chamados/{id}), acessível a qualquer staff que veja o chamado.
+    # "Em cópia" (Fase 8 / 0100) — gerenciamento direto no Workspace para quem
+    # já participa do chamado (staff do setor, autor, admin global ou observador).
     observadores = await repo.observadores(ctx.user.claims, chamado_id)
-    # Permissões de UI (dept_bate/eh_autor/autoatendimento/pode_reivindicar/
-    # pode_atender) centralizadas em AtendimentoService (item 2.2, M2) — regra
-    # de segregação de função (0029) + exceção de autoatendimento (0038/0042)
-    # + gate de setor do líder (0028), num único lugar em vez de espalhadas
-    # entre rota e template.
     perm = AtendimentoService.permissoes(chamado, ctx.perfil, ctx.user.id)
     eh_autor = perm.eh_autor
+    is_admin_global = ctx.perfil.get("role") == "ADMIN" and not ctx.perfil.get("departamento_id")
+    eh_observador = any(str(o.get("perfil_id")) == str(ctx.user.id) for o in observadores)
+    pode_adicionar_observador = perm.dept_bate or perm.eh_autor or is_admin_global or eh_observador
+    pode_remover_observador = perm.dept_bate or perm.eh_autor or is_admin_global
+    ja_observadores = {str(o["perfil_id"]) for o in observadores}
+    autor_chamado_id = str(chamado.get("cliente_id") or "")
+    usuarios_copia = (
+        [
+            u
+            for u in await repo.usuarios_para_copia(ctx.user.claims, excluir_id=ctx.user.id)
+            if str(u["id"]) not in ja_observadores and str(u["id"]) != autor_chamado_id
+        ]
+        if pode_adicionar_observador
+        else []
+    )
     # Responsáveis atribuíveis = staff do departamento do chamado (mesmo setor),
     # exceto o próprio autor (autor nunca é o responsável pelo próprio chamado) —
     # exceto nos departamentos com autoatendimento, onde o autor entra na lista
@@ -581,6 +591,9 @@ async def _carregar_atendimento(request, chamado_id, ctx, repo, *, origem: str =
         "categorias_edit": categorias_edit,
         "subcategorias_edit": subcategorias_edit,
         "observadores": observadores,
+        "usuarios_copia": usuarios_copia,
+        "pode_adicionar_observador": pode_adicionar_observador,
+        "pode_remover_observador": pode_remover_observador,
         "combinados": combinados,
         "candidatos_combinacao": candidatos_combinacao,
         "eh_autor": eh_autor,
@@ -1139,9 +1152,52 @@ async def responder(
                 from app.notification import agendar_notificacao_email
                 observadores = await repo.observadores(ctx.user.claims, chamado_id)
                 await agendar_notificacao_email(
-                    background_tasks, chamado, ctx.user.id, conteudo or "[Arquivo anexo]",
+                    background_tasks,
+                    chamado,
+                    ctx.user.id,
+                    conteudo or "[Arquivo anexo]",
                     observadores=[str(o["perfil_id"]) for o in observadores],
+                    nomes_anexos=[str(a["nome"]) for a in anexos if a.get("nome")] or None,
                 )
+    return _voltar(chamado_id, origem)
+
+
+@router.post("/chamados/{chamado_id}/observadores")
+async def adicionar_observador(
+    request: Request,
+    chamado_id: str,
+    background_tasks: BackgroundTasks,
+    perfil_id: str = Form(""),
+    origem: str = "",
+    ctx: StaffCtx = Depends(staff_context),
+    repo: ChamadosRepo = Depends(get_chamados_repo),
+    _: None = Depends(_csrf_guard),
+):
+    perfil_id = perfil_id.strip()
+    if perfil_id:
+        chamado = await repo.obter(ctx.user.claims, chamado_id)
+        if chamado and perfil_id != str(chamado.get("cliente_id") or ""):
+            inserido = await repo.adicionar_observador(ctx.user.claims, chamado_id, perfil_id)
+            if inserido is not False:
+                from app.notification import agendar_notificacao_observador_adicionado
+
+                await agendar_notificacao_observador_adicionado(
+                    background_tasks, chamado, perfil_id, ctx.perfil.get("nome")
+                )
+    return _voltar(chamado_id, origem)
+
+
+@router.post("/chamados/{chamado_id}/observadores/{perfil_id}/remover")
+async def remover_observador(
+    request: Request,
+    chamado_id: str,
+    perfil_id: str,
+    origem: str = "",
+    ctx: StaffCtx = Depends(staff_context),
+    repo: ChamadosRepo = Depends(get_chamados_repo),
+    _: None = Depends(_csrf_guard),
+):
+    await repo.remover_observador(ctx.user.claims, chamado_id, perfil_id)
     return _voltar(chamado_id, origem)
 
 

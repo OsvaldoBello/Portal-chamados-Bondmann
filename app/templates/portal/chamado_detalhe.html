@@ -93,19 +93,21 @@
 </div>
 {% endif %}
 
-{# Em cópia (Fase 8) — observadores multi-setoriais: leitura + notificação,
-   sem poder responder/alterar o chamado. Quem já vê o chamado pode gerenciar. #}
+{# Em cópia (Fase 8 / 0097 / 0100) — observadores multi-setoriais: acompanham,
+   comentam e podem adicionar outros colegas; remoção restrita a autor/staff/admin. #}
 <div class="bg-white rounded-xl shadow-card border border-line/60 p-6 mb-5">
   <h3 class="font-display font-bold text-navy mb-3">Em cópia</h3>
   {% if observadores %}
   <ul class="flex flex-wrap gap-2 mb-4">
     {% for o in observadores %}
-    <li class="inline-flex items-center gap-1.5 rounded-full bg-navy-100 pl-3 pr-1.5 py-1 text-xs font-semibold text-navy">
+    <li class="inline-flex items-center gap-1.5 rounded-full bg-navy-100 {{ 'pl-3 pr-1.5' if pode_remover_observador else 'px-3' }} py-1 text-xs font-semibold text-navy">
       {{ o.nome }}{% if o.departamento %} <span class="text-navy/60 font-normal">· {{ o.departamento }}</span>{% endif %}
+      {% if pode_remover_observador %}
       <form method="post" action="/portal/chamados/{{ chamado.id }}/observadores/{{ o.perfil_id }}/remover" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="w-4 h-4 grid place-items-center rounded-full hover:bg-navy-200" title="Remover" aria-label="Remover">&times;</button>
       </form>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
