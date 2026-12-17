@@ -167,7 +167,7 @@ deploy: worker → migrations `0092`/`0093` em produção → portal → incluir
 | `perfil` | `REPRESENTANTE` \| `INTERNO` \| `SUPERVISOR` \| `GERENTE` | → `UserProfileType` |
 | `telefone` | str | DDD + número |
 | `gestor_email` | str \| null | só INTERNO: e-mail do gerente da "Gerência responsável" (ou o digitado, com "Outra") → líder na UBD |
-| `data_inicio` | `YYYY-MM-DD` \| null | só informativo (o portal já agendou o job) |
+| `data_inicio` | `YYYY-MM-DD` \| null | apenas informativo (criação executa imediatamente) |
 | `cargo` | str \| null | só INTERNO → `job_title` |
 | `portal_papel` | `CLIENTE` \| `OPERADOR` \| `ADMIN` \| null | só INTERNO; **a conta do Portal é criada pelo próprio portal** — o worker NÃO executa a etapa "Portal de Chamados" |
 | `portal_setor` | str \| null | idem |

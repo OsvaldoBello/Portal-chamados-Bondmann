@@ -180,8 +180,9 @@ class Settings(BaseSettings):
     automacao_alerta_email: str = Field(default="")
     # Dias entre o desligamento e a revogação da licença M365 (regra interna).
     automacao_licenca_dias: int = Field(default=15)
-    # Horários (Brasília) usados para agendar: criação roda às HH do dia útil
-    # anterior ao início; desligamento às HH da data informada.
+    # Horários (Brasília): criação roda imediatamente (data_inicio é apenas
+    # informativa); `automacao_hora_criacao` segue usado na revogação de licença
+    # M365 (+15 dias às 07h) e desligamento roda às HH da data informada.
     automacao_hora_criacao: int = Field(default=7)
     automacao_hora_desligamento: int = Field(default=17)
 

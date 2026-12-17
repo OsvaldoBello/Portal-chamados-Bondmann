@@ -137,7 +137,7 @@ def campos_criacao(setores_portal: tuple[str, ...]) -> tuple[CampoDef, ...]:
         CampoDef("telefone", "Telefone de contato (DDD + número)", "tel", obrigatorio=True, min_chars=10),
         CampoDef(
             "data_inicio", "Data de início", "date",
-            ajuda="Opcional. Os acessos são criados a partir dessa data; em branco = assim que aprovado.",
+            ajuda="Opcional (apenas informativo). Os acessos são criados imediatamente na abertura do chamado.",
         ),
         # --- Colaborador Interno ---
         CampoDef(

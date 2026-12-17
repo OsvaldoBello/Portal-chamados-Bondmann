@@ -159,12 +159,12 @@ def test_dia_util_anterior_pula_fim_de_semana_e_feriado():
     assert dom.dia_util_anterior(date(2026, 9, 21), {date(2026, 9, 18)}) == date(2026, 9, 17)
 
 
-def test_executar_apos_criacao_dia_util_anterior_07h_brasilia():
+def test_executar_apos_criacao_e_sempre_imediato_com_data_futura():
     agora = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
     p = dom.montar_payload(dom.TIPO_CRIACAO, DADOS_CRIACAO, CHAMADO)
+    assert p["data_inicio"] == "2026-09-21"
     alvo = dom.calcular_executar_apos(dom.TIPO_CRIACAO, p, agora=agora, feriados=set())
-    # sexta 18/09 07:00 America/Sao_Paulo = 10:00 UTC
-    assert alvo == datetime(2026, 9, 18, 10, 0, tzinfo=UTC)
+    assert alvo == agora
 
 
 def test_executar_apos_sem_data_ou_passada_e_imediato():
@@ -1334,6 +1334,42 @@ async def test_enfileirar_automatico_ignora_subcategoria_comum(monkeypatch, sett
     }
     job = await svc.enfileirar_automatico(chamado, settings=settings_automacao)
     assert job is None
+
+
+@pytest.mark.asyncio
+async def test_enfileirar_automatico_criacao_data_futura_roda_imediato(monkeypatch, settings_automacao):
+    dados_futuros = {**DADOS_CRIACAO, "data_inicio": "2027-01-05"}
+    chamado = {
+        "id": "c-fut-1",
+        "codigo": "BD-2026-01433",
+        "subcategoria": ac.SUB_CRIACAO_USUARIO,
+        "dados_formulario": dados_futuros,
+        "cliente_id": "usr-rh-1",
+    }
+    agendado = {}
+
+    async def fake_agendar(**kwargs):
+        agendado.update(kwargs)
+        return {"id": "job-fut-1", "status": "NA_FILA", **kwargs}
+
+    async def fake_historico(*args, **kwargs):
+        pass
+
+    async def fake_perfil_ti():
+        return "ti-profile-id"
+
+    async def fake_feriados(*a):
+        return set()
+
+    monkeypatch.setattr(repo_admin, "admin_agendar_job", fake_agendar)
+    monkeypatch.setattr(repo_admin, "admin_feriados_entre", fake_feriados)
+    monkeypatch.setattr(repo_admin, "admin_obter_perfil_ti_id", fake_perfil_ti)
+    monkeypatch.setattr(repo_admin, "admin_registrar_historico", fake_historico)
+
+    job = await svc.enfileirar_automatico(chamado, settings=settings_automacao)
+    assert job is not None
+    assert agendado["payload"]["data_inicio"] == "2027-01-05"
+    assert agendado["executar_apos"] <= datetime.now(UTC) + timedelta(seconds=5)
 
 
 

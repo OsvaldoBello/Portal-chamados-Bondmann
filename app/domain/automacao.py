@@ -6,9 +6,9 @@ há banco nem HTTP: só a tradução entre o que o RH preencheu no chamado
 worker externo recebe/devolve (contrato em `docs/automacao_api.md`), mais o
 agendamento e os textos das mensagens gravadas no chamado.
 
-Decisões do gestor (2026-09-14) aplicadas aqui:
-- **Criação** roda às 07h (Brasília) do **dia útil anterior** à data de início;
-  sem data, ou data já passada, roda assim que aprovada.
+Decisões do gestor aplicadas aqui:
+- **Criação** roda imediatamente na abertura/aprovação (decisão 2026-12-17);
+  `data_inicio` é mantida apenas como campo informativo.
 - **Desligamento** roda às 17h (Brasília) da data informada (gestor, 2026-09-25); data passada ou **urgência** marcada pelo RH = imediato (no clique da TI).
 - **Credenciais** vão na mensagem pública de encerramento ao RH (D4) — nunca
   em `resultado`/`payload` (mascaradas aqui antes de persistir).
@@ -228,16 +228,13 @@ def calcular_executar_apos(
     licenca_dias: int = 15,
 ) -> datetime:
     """Quando o worker pode pegar o job (UTC, aware). Nunca no passado: data
-    vencida ou ausente ⇒ ``agora``."""
+    vencida ou ausente ⇒ ``agora``. ``CRIACAO`` roda imediatamente
+    (``data_inicio`` é apenas informativa)."""
     if agora.tzinfo is None:
         raise ValueError("agora precisa ser timezone-aware")
     alvo: datetime | None = None
     if tipo == TIPO_CRIACAO:
-        inicio = _para_date(payload.get("data_inicio"))
-        if inicio:
-            alvo = datetime.combine(
-                dia_util_anterior(inicio, feriados), time(hour=hora_criacao), tzinfo=TZ_BR
-            )
+        alvo = None
     elif tipo == TIPO_DESLIGAMENTO:
         dia = _para_date(payload.get("data_desligamento"))
         if dia and payload.get("urgente") is not True:

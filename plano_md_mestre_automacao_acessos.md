@@ -190,7 +190,7 @@ RH/TI abre chamado (subcategoria Criação | Desligamento)
    │  formulário estruturado → chamados.dados_formulario
    ▼
 Portal (Railway)  ── enfileira automaticamente automacao_jobs(status=NA_FILA, payload normalizado)
-   │                 (executar_apos = véspera útil às 07:00 para Criação; data_desligamento às 17:00 ou imediato se urgente)
+   │                 (executar_apos = imediato para Criação; data_desligamento às 17:00 ou imediato se urgente)
    ▼
 Worker (on-prem / Railway)  ── POST /api/automacao/jobs/proximo   (claim atômico, SKIP LOCKED)
    │  roda flow.py            ── POST /api/automacao/jobs/{id}/heartbeat  (a cada etapa)
@@ -258,7 +258,7 @@ Regras:
 | `email` | email | sim | — | JS sugere `primeiro.ultimo@bondmann.com.br`; servidor exige domínio `@bondmann.com.br` |
 | `perfil` | select | sim | — | `REPRESENTANTE` / `INTERNO` / `SUPERVISOR` (rótulos da CLI) |
 | `telefone` | tel | sim | — | mesma normalização de `telefone_contato` |
-| `data_inicio` | date | não | — | vira `executar_apos` (não executa antes do dia) |
+| `data_inicio` | date | não | — | apenas informativo (não atrasa a execução) |
 | `gestor_email` | email | não | — | `manager_email` → `leaders` no UBD |
 | `cargo` | text | sim | `perfil = INTERNO` | `job_title` (resolve times UBD e grupos M365) |
 | `regiao_wmw` | select | sim | `perfil ∈ {REPRESENTANTE, SUPERVISOR}` | `config/wmw_regions.json` (copiado para o portal como dado estático versionado) |
@@ -349,10 +349,7 @@ SUCCESS)`. `CANCELADO` pelo TI enquanto `NA_FILA`. Job `REVOGAR_LICENCA` nasce d
 `NA_FILA` com `executar_apos = offboard_date + 15 dias` (D2 não se aplica: é a regra interna já
 vigente). Reexecução = job novo com `reexecucao_de` e `pular_etapas`.
 
-**Agendamento (decisões do gestor, 2026-09-14):** criação às 07h (Brasília) do dia útil
-anterior à `data_inicio` (feriados da tabela `feriados`); desligamento às **17h** da
-`data_desligamento` (gestor, 2026-09-25; antes 18h); com **urgência**, imediato; sem data ou
-data passada = imediato; simulação (dry-run) = imediato.
+**Agendamento (decisões do gestor, 2026-09-14 / 2026-09-25 / 2026-12-17):** criação **roda imediatamente** na abertura/aprovação (decisão 2026-12-17 — `data_inicio` é apenas campo informativo); desligamento às **17h** da `data_desligamento` (gestor, 2026-09-25; antes 18h); com **urgência**, imediato; sem data ou data passada = imediato; simulação (dry-run) = imediato.
 
 **Conta no Portal de Chamados:** criada pelo próprio portal ao concluir uma CRIACAO
 (GoTrue Admin + `perfis` sob a RLS do aprovador) — a etapa sai do worker
